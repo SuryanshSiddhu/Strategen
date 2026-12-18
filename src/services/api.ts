@@ -228,7 +228,14 @@ async function request<T>(path: string, init: RequestInit = {}, timeoutMs = 2000
       try {
         json = JSON.parse(text);
       } catch {
-        throw new ApiClientError('Unexpected non-JSON response from API server.', res.status, 'BAD_RESPONSE');
+        const looksLikeHtml = /^\s*<!doctype html|^\s*<html/i.test(text);
+        throw new ApiClientError(
+          looksLikeHtml
+            ? `API endpoint ${path} returned HTML instead of JSON. Ensure the serverless API route is deployed and environment variables are configured.`
+            : `Unexpected non-JSON response from API server (HTTP ${res.status}).`,
+          res.status,
+          'BAD_RESPONSE'
+        );
       }
     }
     if (!res.ok) {
