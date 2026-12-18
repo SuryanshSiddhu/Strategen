@@ -1,15 +1,18 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { useStore, useAutoNav } from '../../state/Store';
 import { formatMoney, formatPercent, formatNumber, getVerdictClasses } from '../../utils/format';
-import ProvenanceBadge from '../../components/ProvenanceBadge';
+import { api, buildGeminiPayload, GeminiAnalysisOutput } from '../../services/api';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
-import { FileText, Download, ChevronRight, TrendingUp, TrendingDown, AlertTriangle } from 'lucide-react';
+import { Download, AlertTriangle, Sparkles, Loader2, AlertCircle } from 'lucide-react';
 
 export default function ReportPage() {
   const { state } = useStore();
   const nav = useAutoNav();
   const printRef = useRef<HTMLDivElement>(null);
+  const [aiReport, setAiReport] = useState<GeminiAnalysisOutput | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
 
   const generatePDF = async () => {
     const el = printRef.current;
@@ -22,6 +25,35 @@ export default function ReportPage() {
     pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, pdfHeight);
     const companyName = state.company?.name || 'company';
     pdf.save(`${companyName.replace(/\s+/g, '_')}_Strategen_Report.pdf`);
+  };
+
+  const generateAiNarrative = async () => {
+    if (!state.company || !state.baseline) return;
+    setAiLoading(true);
+    setAiError(null);
+    try {
+      const selectedScenario = state.selectedScenarioId
+        ? state.scenarios.find(s => s.id === state.selectedScenarioId)
+        : state.scenarios[0];
+      const payload = buildGeminiPayload({
+        company: state.company,
+        baseline: state.baseline,
+        scenario: selectedScenario,
+        scenarioResult: selectedScenario ? state.results[selectedScenario.id] : undefined,
+        score: selectedScenario ? state.scores[selectedScenario.id] : undefined,
+        sensitivity: selectedScenario ? state.sensitivityResults[selectedScenario.id] : undefined,
+        risks: selectedScenario ? state.risks[selectedScenario.id] : undefined,
+        scenarios: state.scenarios,
+        allResults: state.results,
+        allScores: state.scores,
+      });
+      const res = await api.geminiAnalysis('business-report', payload);
+      setAiReport(res);
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'Unable to generate Gemini narrative.');
+    } finally {
+      setAiLoading(false);
+    }
   };
 
   if (!state.company || !state.baseline) {
@@ -39,15 +71,28 @@ export default function ReportPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm text-surface-500">
           Export a client-ready PDF summary of your decision analysis
         </div>
-        <button onClick={generatePDF} className="btn-primary text-sm">
-          <Download size={14} />
-          Export PDF
-        </button>
+        <div className="flex items-center gap-2">
+          <button onClick={generateAiNarrative} disabled={aiLoading} className="btn-secondary text-sm">
+            {aiLoading ? <Loader2 size={14} className="animate-spin text-purple-600" /> : <Sparkles size={14} className="text-purple-600" />}
+            {aiReport ? 'Regenerate AI Narrative' : 'Add Gemini Executive Narrative'}
+          </button>
+          <button onClick={generatePDF} className="btn-primary text-sm">
+            <Download size={14} />
+            Export PDF
+          </button>
+        </div>
       </div>
+
+      {aiError && (
+        <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2">
+          <AlertCircle size={14} className="mt-0.5 flex-shrink-0" />
+          <span>{aiError} — deterministic report and PDF export remain fully usable.</span>
+        </div>
+      )}
 
       {/* Printable report */}
       <div
@@ -140,6 +185,35 @@ export default function ReportPage() {
             })}
           </div>
         </div>
+
+        {/* AI Executive Narrative (optional, Gemini-generated from engine outputs) */}
+        {aiReport && (
+          <div className="mb-6 border border-purple-200 bg-purple-50/40 rounded-lg p-4">
+            <div className="flex items-center justify-between mb-2">
+              <h2 className="text-sm font-bold text-purple-900 uppercase tracking-wide">
+                Executive Narrative (Gemini)
+              </h2>
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-100 text-purple-700 border border-purple-200">
+                AI-Narrated • Engine-Grounded
+              </span>
+            </div>
+            <p className="text-xs font-semibold text-surface-800 mb-1.5">{aiReport.headline}</p>
+            <p className="text-xs text-surface-700 leading-relaxed mb-3">{aiReport.executiveSummary}</p>
+            {aiReport.reportSections && aiReport.reportSections.length > 0 && (
+              <div className="space-y-2.5">
+                {aiReport.reportSections.map((sec, idx) => (
+                  <div key={idx}>
+                    <div className="text-xs font-semibold text-surface-800">{sec.heading}</div>
+                    <p className="text-xs text-surface-700 leading-relaxed">{sec.content}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="mt-3 text-[10px] text-surface-400">
+              Generated by {aiReport.audit.model} • Grounded strictly in deterministic engine outputs • {new Date(aiReport.audit.generatedAt).toLocaleString()}
+            </div>
+          </div>
+        )}
 
         {/* Assumption provenance note */}
         <div className="bg-surface-50 rounded-lg p-4 text-xs text-surface-600 mb-4">

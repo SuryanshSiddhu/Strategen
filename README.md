@@ -2,62 +2,98 @@
 
 > AI explains. The model calculates.
 
-**Strategen** is an interactive decision intelligence platform that lets businesses simulate common strategic decisions, calibrate them against sourced industry benchmarks, and see the financial trade-offs — with full transparency into which numbers are measured, which are assumed, and which are AI-estimated.
+**Strategen** is an interactive decision intelligence platform that lets businesses simulate common strategic decisions, calibrate them against sourced industry benchmarks, contextualize decisions with live market & macroeconomic data, and generate executive-ready interpretations powered by **Google Gemini** — with full transparency into which numbers are measured, assumed, benchmark-derived, or AI-narrated.
 
 ## What it does
 
 1. **Set up your company** — pick an industry (Food Delivery or SaaS) and enter your business fundamentals
-2. **Calibrate against benchmarks** — every user-entered value is validated against sourced industry ranges, with citations
+2. **Calibrate against benchmarks** — every user-entered value is validated against sourced company-level industry ranges, with citations
 3. **Generate a baseline** — the deterministic engine produces your baseline P&L with every number provenance-tagged
 4. **Simulate scenarios** — test 4 strategic levers (price change, delivery fee, marketing spend, fixed cost reduction) with three elasticity cases (Conservative / Base / Optimistic)
 5. **Compare side-by-side** — scenarios ranked by a confidence-adjusted Recommendation Score across Financial Return, Growth, and Risk
-6. **Ask the AI** — but the AI only explains numbers the deterministic engine produced. Every claim is auditable.
+6. **Inspect market & macro context** — view historical equities via **Alpha Vantage**, U.S. macro indicators via **FRED**, and country-level comparisons via the **World Bank Open Data API** (clearly separated from company-level benchmarks)
+7. **Ask Gemini AI** — generate scenario interpretations, strategy analysis, strategic recommendations, risk/opportunity assessments, and executive PDF report narratives strictly grounded in the deterministic engine's outputs (with an offline deterministic fallback)
 
 ## The core principle
 
-> Every financial number displayed was produced by the deterministic simulation engine. The AI layer can only consume structured engine outputs — it cannot generate a financial figure as free text.
+> Every financial number displayed was produced by the deterministic simulation engine. The AI layer can only consume structured engine outputs — it cannot invent or alter a financial figure as free text.
 
-This is enforced architecturally, not by convention. Swap the explainer for a real LLM API and the same property holds.
+This is enforced architecturally on both client and server. Gemini receives structured JSON from the deterministic engine under strict system instructions and JSON schema validation. If the backend or any external API is unavailable, the core simulation workflow and deterministic explainer continue working uninterrupted.
 
 ## Stack
 
-- **Frontend:** React 18, TypeScript, Tailwind CSS, Recharts
-- **State:** React Context + useReducer, with localStorage persistence
-- **Build:** Vite 5
-- **PDF export:** jsPDF + html2canvas (client-side, no server)
-- **Architecture:** 100% in-browser — no backend needed for the core platform
+- **Frontend:** React 18, TypeScript, Tailwind CSS, Recharts, Lucide React
+- **Backend Proxy:** Node.js, Express, TypeScript, Zod, `@google/genai` (Google Gemini only)
+- **External Data:** Alpha Vantage (market data), FRED (U.S. macro), World Bank v2 (keyless country-level macro)
+- **State:** React Context + `useReducer`, with `localStorage` persistence
+- **Build:** Vite 5 + `tsc`
+- **PDF export:** `jsPDF` + `html2canvas` (client-side, optional Gemini executive narrative)
 
 ## Project structure
 
 ```
-src/
-├── types/                 # TypeScript types (single source of truth)
-├── data/                  # Sourced benchmark library + industry presets
-├── engine/                # Deterministic financial engine (the source of all numbers)
-│   ├── baseline.ts        # Baseline model + 4 scenario types + benchmark validation
-│   ├── sensitivity.ts     # Tornado analysis via re-simulation
-│   ├── scoring.ts         # Confidence-adjusted 3-dimension scoring
-│   ├── risks.ts           # Auto-generated risk list
-│   └── aiExplainer.ts     # AI layer — only consumes engine outputs
-├── state/                 # React Context store with localStorage persistence
-├── components/
-│   ├── Layout.tsx         # Sidebar nav + header
-│   ├── KPI.tsx            # Reusable KPI tiles
-│   ├── ProvenanceBadge.tsx# 4-tier provenance + confidence indicator
-│   ├── charts/            # Recharts components (revenue/cost, waterfall, comparison, tornado)
-│   └── pages/             # 8 main views (Setup, Inputs, Baseline, Scenarios, Compare, Sensitivity, AI, Report)
-├── utils/                 # Currency / percent formatters
-├── App.tsx                # View router
-└── main.tsx               # Entry — wraps in StoreProvider
+CODE/
+├── src/
+│   ├── types/                  # TypeScript types (single source of truth)
+│   ├── data/                   # Sourced company-level benchmark library + industry presets
+│   ├── engine/                 # Deterministic financial engine (untouched source of all numbers)
+│   │   ├── baseline.ts         # Baseline model + 4 scenario types + benchmark validation
+│   │   ├── sensitivity.ts      # Tornado analysis via re-simulation
+│   │   ├── scoring.ts          # Confidence-adjusted 3-dimension scoring
+│   │   ├── risks.ts            # Auto-generated risk list
+│   │   └── aiExplainer.ts      # Offline deterministic explainer fallback
+│   ├── services/
+│   │   └── api.ts              # Typed frontend client calling /api/* only (zero keys)
+│   ├── state/                  # React Context store with localStorage persistence
+│   ├── components/
+│   │   ├── Layout.tsx          # Sidebar nav + header
+│   │   ├── KPI.tsx             # Reusable KPI tiles
+│   │   ├── ProvenanceBadge.tsx # 4-tier provenance + confidence indicator
+│   │   ├── charts/             # Recharts components
+│   │   └── pages/              # 9 views (Setup, Inputs, Baseline, Scenarios, Compare, Sensitivity, AI, Market & Macro, Report)
+│   └── utils/                  # Currency / percent formatters
+├── server/
+│   ├── .env                    # Local credentials (gitignored, NEVER commit)
+│   ├── .env.example            # Blank credential template
+│   ├── scripts/
+│   │   ├── verifyApis.ts       # Live connectivity verification (keys redacted)
+│   │   └── testAll.ts          # Deterministic regression + live endpoint tests
+│   └── src/
+│       ├── config.ts           # Validated env config, secret redaction, cache TTLs
+│       ├── cache.ts            # In-memory TTL cache
+│       ├── http.ts             # Timeout fetch wrapper + sliding-window rate limiter
+│       ├── services/           # geminiService, alphaVantageService, fredService, worldBankService
+│       ├── routes/             # /api/ai, /api/market, /api/macro
+│       └── index.ts            # Express server + /api/health
+├── scripts/dev.mjs             # Runs frontend + backend together
+├── API_INTEGRATION_GUIDE.md    # Setup, testing, endpoints, caching, rate limits, limitations
+└── vite.config.ts              # Dev proxy /api → http://127.0.0.1:3001
 ```
 
 ## Run locally
 
 ```bash
+# Install frontend & backend dependencies
 npm install
-npm run dev      # → http://127.0.0.1:5173
-npm run build    # production build to dist/
+npm --prefix server install
+
+# Configure server/.env (copy from server/.env.example and add keys)
+
+# Run both frontend (http://127.0.0.1:5173) and backend (http://127.0.0.1:3001)
+npm run dev
+
+# Or run separately
+npm run dev:client
+npm run dev:server
+
+# Production builds
+npm run build:all
+
+# Verify live API connections (keys redacted)
+npm run verify:apis
 ```
+
+See [API_INTEGRATION_GUIDE.md](./API_INTEGRATION_GUIDE.md) for full configuration, endpoint documentation, rate limits, and troubleshooting.
 
 ## Benchmark library
 
@@ -67,15 +103,13 @@ Every default assumption is sourced. The benchmark library covers:
 
 Each entry has: `low` / `mid` / `high` range, `unit`, `source` citation, and `last_updated` date. See `src/data/benchmarks.ts`.
 
-## Scope (what's intentionally not built)
+> Macroeconomic data from FRED and World Bank is strictly kept separate from company-level benchmarks and never overwrites them.
 
-Documented in the PRD as post-launch extensions rather than half-built:
-- Monte Carlo / probabilistic simulation
-- M&A and market entry scenario types
-- Live Excel export, PowerPoint export
-- Multi-tier benchmark bootstrapping
-- Role-based access control, audit trail
-- Additional industry presets (Retail, Healthcare, Logistics)
+## Security
+
+- All API credentials live exclusively in `server/.env` (covered by `.gitignore`).
+- No credentials exist in `src/`, `VITE_*` variables, `dist/`, logs, or API responses.
+- All third-party calls are proxied through the backend with timeouts, validation, caching, and secret redaction.
 
 ## License
 

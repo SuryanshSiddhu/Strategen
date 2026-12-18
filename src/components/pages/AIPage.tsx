@@ -1,11 +1,22 @@
 import { useState } from 'react';
 import { useStore, useAutoNav } from '../../state/Store';
-import { formatMoney, formatPercent, getVerdictClasses } from '../../utils/format';
+import { formatMoney, getVerdictClasses } from '../../utils/format';
 import { generateAIResponse, answerWhatIf } from '../../engine/aiExplainer';
-import { Scenario, VariableChange } from '../../types';
-import { Sparkles, RefreshCw, ChevronDown, ChevronUp, Zap, AlertTriangle, CheckCircle, ArrowRight, Brain } from 'lucide-react';
+import { api, buildGeminiPayload, GeminiAnalysisOutput } from '../../services/api';
+import {
+  Sparkles,
+  Zap,
+  AlertTriangle,
+  CheckCircle,
+  Brain,
+  Loader2,
+  AlertCircle,
+  ShieldCheck,
+  TrendingUp,
+} from 'lucide-react';
 
 type QuestionType = 'what_drives_result' | 'why_profit_fell' | 'what_are_risks' | 'what_recommendation' | 'sensitivity_summary' | 'what_if';
+type GeminiAction = 'scenario-interpretation' | 'strategy-analysis' | 'recommendations' | 'risk-opportunity';
 
 const QUESTION_PRESETS: Array<{ type: QuestionType; label: string; icon: React.ComponentType<{ size?: number | string }> }> = [
   { type: 'what_drives_result', label: 'What drives the result?', icon: Zap },
@@ -14,14 +25,26 @@ const QUESTION_PRESETS: Array<{ type: QuestionType; label: string; icon: React.C
   { type: 'sensitivity_summary', label: 'Sensitivity summary', icon: Sparkles },
 ];
 
+const GEMINI_ACTIONS: Array<{ endpoint: GeminiAction; label: string; description: string }> = [
+  { endpoint: 'scenario-interpretation', label: 'Interpret Scenario', description: 'Explain what drove P&L and score changes' },
+  { endpoint: 'strategy-analysis', label: 'Strategy Analysis', description: 'Unit economics & strategic trade-offs' },
+  { endpoint: 'recommendations', label: 'Strategic Recommendations', description: 'Prioritized actions & pilot plan' },
+  { endpoint: 'risk-opportunity', label: 'Risks & Opportunities', description: 'Balanced upside/downside review' },
+];
+
 export default function AIPage() {
-  const { state, dispatch } = useStore();
+  const { state } = useStore();
   const nav = useAutoNav();
-  const [activeTab, setActiveTab] = useState<'overview' | 'qa'>('overview');
+  const [activeTab, setActiveTab] = useState<'gemini' | 'overview' | 'qa'>('gemini');
   const [whatIfVar, setWhatIfVar] = useState('cac');
   const [whatIfValue, setWhatIfValue] = useState(0);
   const [whatIfResult, setWhatIfResult] = useState<ReturnType<typeof answerWhatIf> | null>(null);
-  const [showFunctionLog, setShowFunctionLog] = useState(false);
+
+  // Gemini live state
+  const [includeMacro, setIncludeMacro] = useState(true);
+  const [geminiLoading, setGeminiLoading] = useState<GeminiAction | null>(null);
+  const [geminiError, setGeminiError] = useState<string | null>(null);
+  const [geminiOutput, setGeminiOutput] = useState<GeminiAnalysisOutput | null>(null);
 
   if (!state.selectedScenarioId) {
     return (
@@ -54,13 +77,61 @@ export default function AIPage() {
     caseType: scenario.caseType,
   };
 
+  const handleGeminiAction = async (endpoint: GeminiAction) => {
+    setGeminiLoading(endpoint);
+    setGeminiError(null);
+    try {
+      let macroIndicators: Array<{ label: string; value: string | number; unit: string; date: string; source: string }> | undefined;
+      if (includeMacro) {
+        try {
+          const fred = await api.fredIndicators();
+          macroIndicators = fred.indicators
+            .filter((i) => i.latest !== null)
+            .slice(0, 5)
+            .map((i) => ({
+              label: i.meta.label,
+              value: i.latest!.value,
+              unit: i.meta.unit,
+              date: i.latest!.date,
+              source: i.meta.source,
+            }));
+        } catch {
+          // Graceful degradation: continue Gemini analysis without macro context
+        }
+      }
+
+      const payload = buildGeminiPayload({
+        company: state.company!,
+        baseline: state.baseline!,
+        scenario,
+        scenarioResult: result,
+        score,
+        sensitivity,
+        risks,
+        scenarios: state.scenarios,
+        allResults: state.results,
+        allScores: state.scores,
+        macroIndicators,
+      });
+
+      const response = await api.geminiAnalysis(endpoint, payload);
+      setGeminiOutput(response);
+    } catch (err) {
+      setGeminiError(
+        err instanceof Error
+          ? err.message
+          : 'Gemini analysis failed. You can still use the deterministic Auto-Generated Report tab.'
+      );
+    } finally {
+      setGeminiLoading(null);
+    }
+  };
+
   const handleQuestion = (type: QuestionType) => {
     if (type === 'what_if') {
       const res = answerWhatIf(aiContext, whatIfVar, whatIfValue);
       setWhatIfResult(res);
     } else {
-      // For other question types, the auto-generated report tab is the source of truth
-      // (it always shows the response). Clicking a preset highlights the relevant section
       setActiveTab('overview');
     }
   };
@@ -70,6 +141,12 @@ export default function AIPage() {
     if (v >= 60) return 'text-blue-600';
     if (v >= 45) return 'text-amber-600';
     return 'text-red-600';
+  };
+
+  const priorityBadge = (priority: 'High' | 'Medium' | 'Low') => {
+    if (priority === 'High') return 'bg-red-100 text-red-700 border border-red-200';
+    if (priority === 'Medium') return 'bg-amber-100 text-amber-700 border border-amber-200';
+    return 'bg-blue-100 text-blue-700 border border-blue-200';
   };
 
   return (
@@ -92,22 +169,177 @@ export default function AIPage() {
 
         <div className="card-body space-y-4">
           {/* Tab nav */}
-          <div className="flex border-b border-surface-200">
+          <div className="flex border-b border-surface-200 overflow-x-auto">
+            <button
+              onClick={() => setActiveTab('gemini')}
+              className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${activeTab === 'gemini' ? 'border-purple-600 text-purple-700' : 'border-transparent text-surface-500 hover:text-surface-700'}`}
+            >
+              Gemini Analysis (Live)
+            </button>
             <button
               onClick={() => setActiveTab('overview')}
-              className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${activeTab === 'overview' ? 'border-blue-600 text-blue-600' : 'border-transparent text-surface-500 hover:text-surface-700'}`}
+              className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${activeTab === 'overview' ? 'border-blue-600 text-blue-600' : 'border-transparent text-surface-500 hover:text-surface-700'}`}
             >
-              Auto-Generated Report
+              Deterministic Report (Offline)
             </button>
             <button
               onClick={() => setActiveTab('qa')}
-              className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${activeTab === 'qa' ? 'border-blue-600 text-blue-600' : 'border-transparent text-surface-500 hover:text-surface-700'}`}
+              className={`px-4 py-2 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${activeTab === 'qa' ? 'border-blue-600 text-blue-600' : 'border-transparent text-surface-500 hover:text-surface-700'}`}
             >
               Ask Questions
             </button>
           </div>
 
-          {activeTab === 'overview' ? (
+          {activeTab === 'gemini' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-purple-50/60 border border-purple-200 rounded-lg p-3">
+                <div className="text-xs text-purple-900 flex items-center gap-2">
+                  <ShieldCheck size={14} className="text-purple-600 flex-shrink-0" />
+                  <span>
+                    Powered exclusively by <strong>Google Gemini</strong> via the backend proxy. Gemini only receives structured outputs from the deterministic engine.
+                  </span>
+                </div>
+                <label className="flex items-center gap-1.5 text-xs text-purple-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeMacro}
+                    onChange={(e) => setIncludeMacro(e.target.checked)}
+                    className="rounded border-purple-300"
+                  />
+                  Include live FRED macro context
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {GEMINI_ACTIONS.map((action) => {
+                  const isRunning = geminiLoading === action.endpoint;
+                  return (
+                    <button
+                      key={action.endpoint}
+                      onClick={() => handleGeminiAction(action.endpoint)}
+                      disabled={geminiLoading !== null}
+                      className="text-left card p-3 hover:border-purple-400 hover:bg-purple-50/30 transition-all disabled:opacity-60"
+                    >
+                      <div className="flex items-center gap-1.5 text-sm font-semibold text-surface-800 mb-1">
+                        {isRunning ? (
+                          <Loader2 size={14} className="animate-spin text-purple-600" />
+                        ) : (
+                          <Sparkles size={14} className="text-purple-600" />
+                        )}
+                        {action.label}
+                      </div>
+                      <div className="text-xs text-surface-500">{action.description}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {geminiError && (
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2">
+                  <AlertCircle size={14} className="mt-0.5 flex-shrink-0" />
+                  <div>
+                    <div className="font-semibold mb-0.5">Gemini Analysis Unavailable</div>
+                    <div>{geminiError}</div>
+                  </div>
+                </div>
+              )}
+
+              {geminiOutput && !geminiLoading && (
+                <div className="space-y-4 border border-purple-200 rounded-xl p-5 bg-white">
+                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-surface-100 pb-3">
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wider text-purple-600 font-semibold mb-1">
+                        {geminiOutput.audit.provider} • {geminiOutput.task.replace('_', ' ')}
+                      </div>
+                      <h3 className="text-base font-bold text-surface-900">{geminiOutput.headline}</h3>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="badge badge-ai">AI Narrative</span>
+                      {geminiOutput.audit.cached && (
+                        <span className="badge bg-emerald-50 text-emerald-700 border border-emerald-200">Cached</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <p className="text-sm text-surface-700 leading-relaxed">{geminiOutput.executiveSummary}</p>
+
+                  {geminiOutput.keyFindings.length > 0 && (
+                    <div>
+                      <div className="text-xs font-semibold uppercase tracking-wider text-surface-600 mb-2">Key Findings</div>
+                      <ul className="space-y-1.5 text-sm text-surface-700 list-disc pl-5">
+                        {geminiOutput.keyFindings.map((f, i) => (
+                          <li key={i}>{f}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="rounded-lg p-3.5 bg-emerald-50/70 border border-emerald-200">
+                      <div className="text-xs font-semibold text-emerald-800 mb-2 flex items-center gap-1.5">
+                        <TrendingUp size={13} /> Opportunities
+                      </div>
+                      <ul className="space-y-1 text-xs text-emerald-900 list-disc pl-4">
+                        {geminiOutput.opportunities.map((o, i) => (
+                          <li key={i}>{o}</li>
+                        ))}
+                      </ul>
+                    </div>
+                    <div className="rounded-lg p-3.5 bg-amber-50/70 border border-amber-200">
+                      <div className="text-xs font-semibold text-amber-800 mb-2 flex items-center gap-1.5">
+                        <AlertTriangle size={13} /> Risks
+                      </div>
+                      <ul className="space-y-1 text-xs text-amber-900 list-disc pl-4">
+                        {geminiOutput.risks.map((r, i) => (
+                          <li key={i}>{r}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+
+                  {geminiOutput.recommendations.length > 0 && (
+                    <div>
+                      <div className="text-xs font-semibold uppercase tracking-wider text-surface-600 mb-2">
+                        Strategic Recommendations
+                      </div>
+                      <div className="space-y-2">
+                        {geminiOutput.recommendations.map((rec, i) => (
+                          <div key={i} className="p-3 rounded-lg border border-surface-200 bg-surface-50/60">
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                              <span className="text-sm font-semibold text-surface-800">{rec.title}</span>
+                              <span className={`badge ${priorityBadge(rec.priority)}`}>{rec.priority}</span>
+                            </div>
+                            <div className="text-xs text-surface-600 mb-1">{rec.rationale}</div>
+                            <div className="text-xs text-blue-700 font-medium">Next step: {rec.actionStep}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="text-xs text-surface-600 bg-surface-50 rounded-lg p-3 border border-surface-200">
+                    <strong>Caveats & Assumptions:</strong> {geminiOutput.assumptionsAndCaveats}
+                  </div>
+
+                  <div className="text-[10px] text-surface-400 font-mono border-t border-surface-100 pt-2">
+                    Audit: {geminiOutput.audit.model} • Grounded in engine outputs (Baseline Profit:{' '}
+                    {formatMoney(geminiOutput.audit.referencedFigures.baselineProfit, state.company!.industry)}
+                    {geminiOutput.audit.referencedFigures.scenarioProfitDelta !== null &&
+                      `, Scenario Δ: ${formatMoney(geminiOutput.audit.referencedFigures.scenarioProfitDelta, state.company!.industry)}`}
+                    ) • {new Date(geminiOutput.audit.generatedAt).toLocaleString()}
+                  </div>
+                </div>
+              )}
+
+              {!geminiOutput && !geminiLoading && !geminiError && (
+                <div className="text-center py-8 text-xs text-surface-400 border border-dashed border-surface-200 rounded-xl">
+                  Select an analysis action above to generate a Gemini interpretation grounded in your scenario's exact deterministic outputs.
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'overview' && (
             <div className="space-y-4">
               {/* Score breakdown */}
               {score && (
@@ -188,7 +420,9 @@ export default function AIPage() {
                 </div>
               )}
             </div>
-          ) : (
+          )}
+
+          {activeTab === 'qa' && (
             <div className="space-y-4">
               {/* Question presets */}
               <div>
@@ -244,8 +478,8 @@ export default function AIPage() {
                     <div className="text-xs space-y-1">
                       <div>Profit: {formatMoney(whatIfResult.newResult.operatingProfit, state.company!.industry)}</div>
                       <div className="text-surface-500">Δ vs baseline: {formatMoney(whatIfResult.newResult.deltas.profit, state.company!.industry)}</div>
-                      <div className="text-[10px] text-surface-400 mt-1">
-                        {whatIfResult.response.functionCalls.join(' → ')}
+                      <div className="text-[10px] text-surface-400 mt-1 font-mono">
+                        {whatIfResult.response.functionCalls.map(fc => fc.functionName).join(' → ')}
                       </div>
                     </div>
                   </div>

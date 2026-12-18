@@ -9,6 +9,7 @@ import {
   Columns2,
   Activity,
   Sparkles,
+  Globe,
   FileText,
   RotateCcw,
 } from 'lucide-react';
@@ -28,6 +29,7 @@ const NAV_STEPS: NavStep[] = [
   { view: 'compare', label: 'Compare', icon: Columns2, enabled: (s) => s.scenarios.length > 0 },
   { view: 'sensitivity', label: 'Sensitivity', icon: Activity, enabled: (s) => !!s.selectedScenarioId },
   { view: 'ai', label: 'AI Insights', icon: Sparkles, enabled: (s) => !!s.selectedScenarioId },
+  { view: 'market', label: 'Market & Macro', icon: Globe, enabled: () => true },
   { view: 'report', label: 'Report', icon: FileText, enabled: (s) => s.scenarios.length > 0 },
 ];
 

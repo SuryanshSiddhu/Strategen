@@ -247,7 +247,7 @@ export interface DashboardKPI {
 
 // ─── App State ────────────────────────────────────────────────────────────────
 
-export type AppView = 'setup' | 'inputs' | 'baseline' | 'scenarios' | 'compare' | 'sensitivity' | 'ai' | 'report';
+export type AppView = 'setup' | 'inputs' | 'baseline' | 'scenarios' | 'compare' | 'sensitivity' | 'ai' | 'market' | 'report';
 
 export interface AppState {
   view: AppView;
