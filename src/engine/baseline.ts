@@ -250,7 +250,60 @@ export function runScenarioSimulation({
   // ─── Apply scenario-specific transformations ────────────────────────────
   switch (scenarioType) {
     case 'price_change': {
-      // Already handled via priceElasticity in baseline run
+      const oldPrice = baseline.price;
+      const newPrice = workingInputs.price;
+      if (oldPrice > 0 && newPrice !== oldPrice) {
+        const elasticity =
+          caseType === 'Base'
+            ? workingInputs.priceElasticity
+            : getCaseElasticity(industry, caseType);
+        const percentChange = (newPrice - oldPrice) / oldPrice;
+        const ordersMultiplier = Math.max(0, 1 + elasticity * percentChange);
+        const newAov = workingInputs.averageOrderValue * (newPrice / oldPrice);
+        const deliveryThreshold = getCaseDeliveryThreshold(industry);
+        const deliveryDiscountRate = getCaseDeliveryDiscountRate(industry);
+
+        result.orders *= ordersMultiplier;
+        result.revenue = result.orders * newAov + result.orders * workingInputs.deliveryFee;
+        const effectiveCostPerDelivery =
+          result.orders > deliveryThreshold && deliveryThreshold > 0
+            ? workingInputs.costPerDelivery * (1 - deliveryDiscountRate)
+            : workingInputs.costPerDelivery;
+        result.deliveryCost = result.orders * effectiveCostPerDelivery;
+        result.variableCost = result.orders * workingInputs.variableCostPerOrder;
+        result.contribution = result.revenue - result.deliveryCost - result.variableCost;
+        result.operatingProfit = result.contribution - result.marketingCost - result.fixedCost;
+        result.grossMargin = result.revenue > 0 ? result.contribution / result.revenue : 0;
+        result.operatingMargin = result.revenue > 0 ? result.operatingProfit / result.revenue : 0;
+
+        result.taggedValues['orders'] = measured(
+          result.orders,
+          `Adjusted by price elasticity (${elasticity.toFixed(2)}): orders × (1 + ${elasticity.toFixed(2)} × ${(percentChange * 100).toFixed(1)}%)`
+        );
+        result.taggedValues['averageOrderValue'] = measured(
+          newAov,
+          `Scaled by price change (${(percentChange * 100).toFixed(1)}%): AOV × (${newPrice} ÷ ${oldPrice})`
+        );
+        result.taggedValues['priceElasticity'] =
+          caseType === 'Base'
+            ? userAssumption(
+                elasticity,
+                `User-provided; benchmark for ${industry} is ${getBenchmarkValue(industry, 'price_elasticity', 'Conservative')} to ${getBenchmarkValue(industry, 'price_elasticity', 'Optimistic')}`,
+                'Medium'
+              )
+            : benchmarkDerived(
+                elasticity,
+                `Industry benchmark for ${industry} (${caseType} case)`,
+                'Medium',
+                'Per-1% price change → % change in orders'
+              );
+        result.taggedValues['deliveryCost'] = measured(
+          result.deliveryCost,
+          result.orders > deliveryThreshold && deliveryThreshold > 0
+            ? `Computed: orders × cost × (1 − ${(deliveryDiscountRate * 100).toFixed(0)}% volume discount)`
+            : 'Computed: orders × cost per delivery'
+        );
+      }
       break;
     }
     case 'delivery_fee': {

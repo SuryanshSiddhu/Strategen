@@ -143,6 +143,19 @@ export default function AIPage() {
     return 'text-red-600';
   };
 
+  const scoreBarColor = (v: number) => {
+    if (v >= 75) return 'bg-emerald-600';
+    if (v >= 60) return 'bg-blue-600';
+    if (v >= 45) return 'bg-amber-600';
+    return 'bg-red-600';
+  };
+
+  const reportSectionTitles: Record<'what_drives_result' | 'what_are_risks' | 'what_recommendation', string> = {
+    what_drives_result: 'What Drives Result',
+    what_are_risks: 'Key Risks',
+    what_recommendation: 'Recommendation',
+  };
+
   const priorityBadge = (priority: 'High' | 'Medium' | 'Low') => {
     if (priority === 'High') return 'bg-red-100 text-red-700 border border-red-200';
     if (priority === 'Medium') return 'bg-amber-100 text-amber-700 border border-amber-200';
@@ -353,7 +366,7 @@ export default function AIPage() {
                       <div className="text-xs text-surface-500 mb-1">{dim.label}</div>
                       <div className={`text-2xl font-bold ${scoreColor(dim.value)}`}>{dim.value.toFixed(0)}</div>
                       <div className="mt-1 h-1.5 bg-surface-100 rounded-full overflow-hidden">
-                        <div className={`h-full rounded-full transition-all ${scoreColor(dim.value).replace('text-', 'bg-')}`} style={{ width: `${dim.value}%` }} />
+                        <div className={`h-full rounded-full transition-all ${scoreBarColor(dim.value)}`} style={{ width: `${Math.max(0, Math.min(100, dim.value))}%` }} />
                       </div>
                     </div>
                   ))}
@@ -369,8 +382,8 @@ export default function AIPage() {
                     <div key={type} className={`rounded-xl p-5 ${idx === 0 ? 'bg-blue-50 border border-blue-200' : 'bg-white border border-surface-200'}`}>
                       <div className="flex items-center gap-2 mb-3">
                         <Brain size={16} className={idx === 0 ? 'text-blue-600' : 'text-surface-500'} />
-                        <div className="text-sm font-semibold text-surface-800 capitalize">
-                          {type.replace('what_', '').replace('_', ' ')}
+                        <div className="text-sm font-semibold text-surface-800">
+                          {reportSectionTitles[type]}
                         </div>
                       </div>
                       <div className="text-sm text-surface-700 leading-relaxed whitespace-pre-line">

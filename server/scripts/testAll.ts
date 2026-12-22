@@ -119,8 +119,51 @@ function testDeterministicEngine() {
   const validations = validateInputsAgainstBenchmarks(BASE_INPUTS, 'food_delivery');
   assert.ok(validations.length >= 3);
 
+  // Verify price_change scenario applies price + elasticity and produces non-zero deltas
+  const priceScenario: Scenario = {
+    id: 'scen-price-test',
+    name: 'Change Price +10%',
+    description: 'Increase price by 10% under Base elasticity',
+    type: 'price_change',
+    caseType: 'Base',
+    createdAt: '2026-12-22T00:00:00Z',
+    variableChanges: [
+      {
+        variable: 'price',
+        displayName: 'Price',
+        baselineValue: BASE_INPUTS.price,
+        newValue: BASE_INPUTS.price * 1.1,
+        percentChange: 0.1,
+        provenance: { type: 'UserAssumption', confidence: 'Medium' },
+      },
+    ],
+  };
+  const priceResult = runScenarioSimulation({
+    baseline: BASE_INPUTS,
+    industry: 'food_delivery',
+    scenarioType: priceScenario.type,
+    caseType: priceScenario.caseType,
+    variableChanges: priceScenario.variableChanges,
+    scenarioId: priceScenario.id,
+  });
+  assert.ok(Math.abs(priceResult.deltas.orders) > 0, 'price_change should adjust orders via elasticity');
+  assert.ok(Math.abs(priceResult.deltas.profit) > 0, 'price_change should produce non-zero profit delta');
+  assert.ok(
+    Math.abs(priceResult.orders - b1.orders * (1 + BASE_INPUTS.priceElasticity * 0.1)) < 1e-6,
+    'price_change orders should match elasticity formula'
+  );
+  const priceCons = runScenarioSimulation({
+    baseline: BASE_INPUTS,
+    industry: 'food_delivery',
+    scenarioType: priceScenario.type,
+    caseType: 'Conservative',
+    variableChanges: priceScenario.variableChanges,
+    scenarioId: priceScenario.id + '_cons',
+  });
+  assert.ok(priceCons.orders < priceResult.orders, 'Conservative elasticity should reduce orders more than Base');
+
   console.log(
-    `   PASS — Baseline profit: ${b1.operatingProfit.toFixed(2)}, Scenario Δ profit: ${s1.deltas.profit.toFixed(2)}, Verdict: ${score1.verdict} (${score1.confidenceAdjustedTotal.toFixed(1)}/100)`
+    `   PASS — Baseline profit: ${b1.operatingProfit.toFixed(2)}, Scenario Δ profit: ${s1.deltas.profit.toFixed(2)}, Price +10% Δ profit: ${priceResult.deltas.profit.toFixed(2)}, Verdict: ${score1.verdict} (${score1.confidenceAdjustedTotal.toFixed(1)}/100)`
   );
   return { baseline: b1, scenarioResult: s1, sensitivity: sens1, score: score1, risks };
 }

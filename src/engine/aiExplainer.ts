@@ -25,7 +25,7 @@ import {
 } from '../types';
 import { runScenarioSimulation } from './baseline';
 import { runSensitivityAnalysis } from './sensitivity';
-import { getCaseDeliveryElasticity, getCaseDiminishingReturns } from '../data/benchmarks';
+import { getCaseElasticity, getCaseDeliveryElasticity, getCaseDiminishingReturns } from '../data/benchmarks';
 
 export interface AIContext {
   scenario: Scenario;
@@ -165,8 +165,10 @@ function composeDriver(
     const oldPrice = ctx.scenario.variableChanges.find(v => v.variable === 'price')?.baselineValue ?? baselineValues.price;
     const newPrice = ctx.scenario.variableChanges.find(v => v.variable === 'price')?.newValue ?? oldPrice;
     const priceDeltaPct = oldPrice > 0 ? ((newPrice - oldPrice) / oldPrice) * 100 : 0;
-    const elastic = baselineValues.priceElasticity;
-    const demandResponse = 1 + elastic * (priceDeltaPct / 100);
+    const elastic =
+      ctx.caseType === 'Base'
+        ? baselineValues.priceElasticity
+        : getCaseElasticity(ctx.industry, ctx.caseType);
     drivers.push(`The price change of ${priceDeltaPct.toFixed(1)}% drives an estimated ${(elastic * priceDeltaPct).toFixed(1)}% shift in order volume via the price elasticity assumption of ${elastic.toFixed(2)}.`);
   } else if (ctx.scenario.type === 'delivery_fee') {
     const oldFee = ctx.scenario.variableChanges.find(v => v.variable === 'deliveryFee')?.baselineValue ?? baselineValues.deliveryFee;
@@ -185,7 +187,7 @@ function composeDriver(
   // Add sensitivity drivers
   for (const v of top) {
     if (Math.abs(v.impactPercent) > 10) {
-      drivers.push(`Sensitivity analysis ranks ${v.displayName} as ${v.impact === sensitivity.variables[0]?.impact ? 'the most' : 'a high-impact'} variable — a 20% swing could shift profit by ${formatCurrency(v.impact, ctx.industry)}.`);
+      drivers.push(`Sensitivity analysis ranks ${v.displayName} as ${v.impact === sensitivity.variables[0]?.impact ? 'the most impactful' : 'a high-impact'} variable — a 20% swing could shift profit by ${formatCurrency(v.impact, ctx.industry)}.`);
     }
   }
 
