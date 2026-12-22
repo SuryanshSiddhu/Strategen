@@ -40,29 +40,30 @@ export default function ComparePage() {
   const visible = allItems.filter(item => selected.includes(item.id));
   const displayItems = visible.length > 0 ? visible : allItems.slice(0, Math.min(4, allItems.length));
 
+  const currency = state.company?.currency;
   const comparisonMetrics = [
     {
       label: 'Operating Profit',
       key: 'operatingProfit',
-      formatter: (v: number) => formatMoney(v, state.company!.industry),
+      formatter: (v: number) => formatMoney(v, state.company!.industry, true, currency),
       baseline: baseline.operatingProfit,
     },
     {
       label: 'Revenue',
       key: 'revenue',
-      formatter: (v: number) => formatMoney(v, state.company!.industry),
+      formatter: (v: number) => formatMoney(v, state.company!.industry, true, currency),
       baseline: baseline.revenue,
     },
     {
       label: 'Orders',
       key: 'orders',
-      formatter: (v: number) => formatNumber(v),
+      formatter: (v: number) => formatNumber(v, currency),
       baseline: baseline.orders,
     },
     {
       label: 'Customers',
       key: 'customers',
-      formatter: (v: number) => formatNumber(v),
+      formatter: (v: number) => formatNumber(v, currency),
       baseline: baseline.customers,
     },
     {
@@ -80,13 +81,13 @@ export default function ComparePage() {
     {
       label: 'Marketing Cost',
       key: 'marketingCost',
-      formatter: (v: number) => formatMoney(v, state.company!.industry),
+      formatter: (v: number) => formatMoney(v, state.company!.industry, true, currency),
       baseline: baseline.marketingCost,
     },
     {
       label: 'Delivery Cost',
       key: 'deliveryCost',
-      formatter: (v: number) => formatMoney(v, state.company!.industry),
+      formatter: (v: number) => formatMoney(v, state.company!.industry, true, currency),
       baseline: baseline.deliveryCost,
     },
   ];

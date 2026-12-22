@@ -6,13 +6,13 @@
 
 ## What it does
 
-1. **Set up your company** — pick an industry (Food Delivery or SaaS) and enter your business fundamentals
-2. **Calibrate against benchmarks** — every user-entered value is validated against sourced company-level industry ranges, with citations
-3. **Generate a baseline** — the deterministic engine produces your baseline P&L with every number provenance-tagged
+1. **Set up your company & primary market** — pick an industry (Food Delivery or SaaS), country, city/region, and currency (with validation and legacy profile migration)
+2. **Calibrate against regional/industry benchmarks** — every user-entered value is validated using the Country → Region → Industry fallback resolver, with transparent scope, period, and source citations
+3. **Generate a baseline** — the deterministic engine produces your baseline P&L with every number provenance-tagged and currency-consistent
 4. **Simulate scenarios** — test 4 strategic levers (price change, delivery fee, marketing spend, fixed cost reduction) with three elasticity cases (Conservative / Base / Optimistic)
 5. **Compare side-by-side** — scenarios ranked by a confidence-adjusted Recommendation Score across Financial Return, Growth, and Risk
-6. **Inspect market & macro context** — view historical equities via **Alpha Vantage**, U.S. macro indicators via **FRED**, and country-level comparisons via the **World Bank Open Data API** (clearly separated from company-level benchmarks)
-7. **Ask Gemini AI** — generate scenario interpretations, strategy analysis, strategic recommendations, risk/opportunity assessments, and executive PDF report narratives strictly grounded in the deterministic engine's outputs (with an offline deterministic fallback)
+6. **Inspect market & macro context** — view country-specific macro data via the **World Bank Open Data API**, U.S. macro indicators via **FRED** (strictly labeled U.S.-only and gated for non-U.S. markets), and historical equities via **Alpha Vantage**
+7. **Ask Gemini AI** — generate market-aware scenario interpretations, strategy analysis, short-term & long-term action plans, risk/opportunity assessments, and executive PDF report narratives strictly grounded in the deterministic engine's outputs (with an offline deterministic fallback)
 
 ## The core principle
 
@@ -89,11 +89,14 @@ npm run dev:server
 # Production builds
 npm run build:all
 
+# Verify mocked regional market, benchmark fallback, currency & retry tests (no paid API calls)
+npm run test:regional
+
 # Verify live API connections (keys redacted)
 npm run verify:apis
 ```
 
-See [API_INTEGRATION_GUIDE.md](./API_INTEGRATION_GUIDE.md) for full configuration, endpoint documentation, rate limits, and troubleshooting.
+See [REGIONAL_MARKET_INTEGRATION.md](./REGIONAL_MARKET_INTEGRATION.md) for the Primary Market architecture, Country → Region → Industry benchmark hierarchy, and geographic data-layer separation, and [API_INTEGRATION_GUIDE.md](./API_INTEGRATION_GUIDE.md) for full configuration, endpoint documentation, rate limits, and troubleshooting.
 
 ## Benchmark library
 

@@ -1,6 +1,6 @@
 import { config, TTL } from '../config.js';
 import { sharedCache } from '../cache.js';
-import { ApiError, fetchJsonWithTimeout } from '../http.js';
+import { ApiError, fetchJsonWithRetry } from '../http.js';
 
 export interface FredIndicatorMeta {
   id: string;
@@ -8,6 +8,7 @@ export interface FredIndicatorMeta {
   category: 'Inflation' | 'Interest Rates' | 'GDP & Growth' | 'Labor';
   unit: string;
   frequency: string;
+  geography: 'United States';
   source: string;
   description: string;
 }
@@ -19,6 +20,7 @@ export const FRED_INDICATORS: FredIndicatorMeta[] = [
     category: 'Inflation',
     unit: 'Index (1982-84=100)',
     frequency: 'Monthly',
+    geography: 'United States',
     source: 'U.S. Bureau of Labor Statistics via FRED',
     description: 'Headline U.S. consumer price index tracking broad inflation trends.',
   },
@@ -28,6 +30,7 @@ export const FRED_INDICATORS: FredIndicatorMeta[] = [
     category: 'Inflation',
     unit: 'Index (1982-84=100)',
     frequency: 'Monthly',
+    geography: 'United States',
     source: 'U.S. Bureau of Labor Statistics via FRED',
     description: 'Underlying consumer inflation excluding volatile food and energy prices.',
   },
@@ -37,6 +40,7 @@ export const FRED_INDICATORS: FredIndicatorMeta[] = [
     category: 'Interest Rates',
     unit: '%',
     frequency: 'Monthly',
+    geography: 'United States',
     source: 'Board of Governors of the Federal Reserve System via FRED',
     description: 'Benchmark U.S. overnight policy interest rate.',
   },
@@ -46,6 +50,7 @@ export const FRED_INDICATORS: FredIndicatorMeta[] = [
     category: 'Interest Rates',
     unit: '%',
     frequency: 'Monthly',
+    geography: 'United States',
     source: 'Board of Governors of the Federal Reserve System via FRED',
     description: 'Long-term risk-free yield benchmark affecting cost of capital.',
   },
@@ -55,6 +60,7 @@ export const FRED_INDICATORS: FredIndicatorMeta[] = [
     category: 'Interest Rates',
     unit: '%',
     frequency: 'Daily',
+    geography: 'United States',
     source: 'Board of Governors of the Federal Reserve System via FRED',
     description: 'Short-term Treasury yield reflecting near-term rate expectations.',
   },
@@ -64,6 +70,7 @@ export const FRED_INDICATORS: FredIndicatorMeta[] = [
     category: 'GDP & Growth',
     unit: '% annualized',
     frequency: 'Quarterly',
+    geography: 'United States',
     source: 'U.S. Bureau of Economic Analysis via FRED',
     description: 'Annualized quarter-over-quarter change in real U.S. GDP.',
   },
@@ -73,6 +80,7 @@ export const FRED_INDICATORS: FredIndicatorMeta[] = [
     category: 'GDP & Growth',
     unit: 'Billions of 2017 USD',
     frequency: 'Quarterly',
+    geography: 'United States',
     source: 'U.S. Bureau of Economic Analysis via FRED',
     description: 'Inflation-adjusted U.S. gross domestic product.',
   },
@@ -82,6 +90,7 @@ export const FRED_INDICATORS: FredIndicatorMeta[] = [
     category: 'Labor',
     unit: '%',
     frequency: 'Monthly',
+    geography: 'United States',
     source: 'U.S. Bureau of Labor Statistics via FRED',
     description: 'Share of the U.S. labor force currently unemployed.',
   },
@@ -100,13 +109,17 @@ export interface FredObservation {
 
 export interface FredSeriesResult {
   meta: FredIndicatorMeta;
+  geography: 'United States';
   observations: FredObservation[];
   latest: FredObservation | null;
   previous: FredObservation | null;
   change: number | null;
   changePct: number | null;
+  retrievedAt: string;
   cached: boolean;
+  stale?: boolean;
   cachedAt: string | null;
+  warning?: string;
 }
 
 function getIndicatorMeta(seriesId: string): FredIndicatorMeta {
@@ -126,8 +139,9 @@ function getIndicatorMeta(seriesId: string): FredIndicatorMeta {
     category: 'GDP & Growth',
     unit: 'Units',
     frequency: 'Series',
+    geography: 'United States',
     source: 'FRED (Federal Reserve Economic Data)',
-    description: `Custom FRED economic indicator ${clean}.`,
+    description: `Custom FRED economic indicator ${clean} (verify series geography on FRED).`,
   };
 }
 
@@ -169,7 +183,35 @@ export async function getFredSeries(
   if (end) params.set('observation_end', end);
 
   const url = `https://api.stlouisfed.org/fred/series/observations?${params.toString()}`;
-  const { data } = await fetchJsonWithTimeout<FredApiResponse>(url, { provider: 'FRED' });
+  let data: FredApiResponse;
+  try {
+    const res = await fetchJsonWithRetry<FredApiResponse>(url, {
+      provider: 'FRED',
+      maxRetries: 2,
+      validate: (payload) => {
+        if (!payload || typeof payload !== 'object') {
+          throw new ApiError('Unexpected FRED response payload.', {
+            status: 502,
+            code: 'INVALID_RESPONSE',
+            provider: 'FRED',
+            retryable: false,
+          });
+        }
+      },
+    });
+    data = res.data;
+  } catch (err) {
+    if (cached.stale && cached.value) {
+      return {
+        ...(cached.value as FredSeriesResult),
+        cached: true,
+        stale: true,
+        cachedAt: cached.cachedAt,
+        warning: err instanceof Error ? `Serving stale cached FRED data: ${err.message}` : 'Serving stale cached FRED data.',
+      };
+    }
+    throw err;
+  }
 
   if (data.error_code) {
     throw new ApiError(`FRED error (${data.error_code}): ${data.error_message || 'Unknown error'}`, {
@@ -194,31 +236,41 @@ export async function getFredSeries(
 
   const result: FredSeriesResult = {
     meta,
+    geography: 'United States',
     observations,
     latest,
     previous,
     change,
     changePct,
+    retrievedAt: new Date().toISOString(),
     cached: false,
+    stale: false,
     cachedAt: null,
   };
   result.cachedAt = sharedCache.set(cacheKey, result, TTL.fredMs);
   return result;
 }
 
-export async function getAllFredIndicators() {
+export async function getAllFredIndicators(opts: { marketCountry?: string } = {}) {
+  const marketCountry = (opts.marketCountry || '').trim().toUpperCase() || null;
+  const appliesDirectlyToMarket = marketCountry === null ? true : marketCountry === 'USA';
+
   const settled = await Promise.allSettled(
     FRED_INDICATORS.map((ind) => getFredSeries(ind.id, { limit: 24 }))
   );
 
   const indicators: Array<{
     meta: FredIndicatorMeta;
+    geography: 'United States';
     latest: FredObservation | null;
     previous: FredObservation | null;
     change: number | null;
     changePct: number | null;
+    retrievedAt: string | null;
     cached: boolean;
+    stale?: boolean;
     cachedAt: string | null;
+    warning?: string;
     error?: string;
   }> = [];
 
@@ -227,20 +279,26 @@ export async function getAllFredIndicators() {
     if (s.status === 'fulfilled') {
       indicators.push({
         meta: s.value.meta,
+        geography: 'United States',
         latest: s.value.latest,
         previous: s.value.previous,
         change: s.value.change,
         changePct: s.value.changePct,
+        retrievedAt: s.value.retrievedAt,
         cached: s.value.cached,
+        stale: s.value.stale,
         cachedAt: s.value.cachedAt,
+        warning: s.value.warning,
       });
     } else {
       indicators.push({
         meta,
+        geography: 'United States',
         latest: null,
         previous: null,
         change: null,
         changePct: null,
+        retrievedAt: null,
         cached: false,
         cachedAt: null,
         error: s.reason instanceof Error ? s.reason.message : 'Failed to load series',
@@ -250,6 +308,12 @@ export async function getAllFredIndicators() {
 
   return {
     dataScope: 'macroeconomic_us' as const,
+    geography: 'United States' as const,
+    marketCountry,
+    appliesDirectlyToMarket,
+    guidanceNote: appliesDirectlyToMarket
+      ? 'FRED indicators reflect United States macroeconomic conditions and align with a U.S. primary market.'
+      : `FRED indicators reflect UNITED STATES macroeconomic conditions only — do NOT treat them as local conditions for ${marketCountry}. Use World Bank indicators for local country context, and treat FRED strictly as global U.S. benchmark comparison.`,
     sourceNote: 'Macroeconomic indicators from St. Louis Fed (FRED). Distinct from company-level industry benchmarks.',
     fetchedAt: new Date().toISOString(),
     indicators,

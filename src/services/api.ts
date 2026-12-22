@@ -5,6 +5,7 @@ import {
   RecommendationScore,
   SensitivityResult,
   Risk,
+  BenchmarkResolutionContext,
 } from '../types';
 
 export type GeminiTaskType =
@@ -21,6 +22,9 @@ export interface GeminiAnalysisOutput {
   keyFindings: string[];
   opportunities: string[];
   risks: string[];
+  marketConsiderations?: string[];
+  shortTermPlan?: string[];
+  longTermPlan?: string[];
   recommendations: Array<{
     title: string;
     priority: 'High' | 'Medium' | 'Low';
@@ -46,6 +50,9 @@ export interface GeminiAnalysisOutput {
       scenarioName: string | null;
       scenarioProfitDelta: number | null;
       scenarioVerdict: string | null;
+      primaryMarket?: string | null;
+      countryCode?: string | null;
+      benchmarkFallbackUsed?: boolean | null;
     };
   };
 }
@@ -140,16 +147,24 @@ export interface FredObservation {
 
 export interface FredIndicatorsResponse {
   dataScope: 'macroeconomic_us';
+  geography: 'United States';
+  marketCountry: string | null;
+  appliesDirectlyToMarket: boolean;
+  guidanceNote: string;
   sourceNote: string;
   fetchedAt: string;
   indicators: Array<{
-    meta: FredIndicatorMeta;
+    meta: FredIndicatorMeta & { geography?: string };
+    geography?: string;
     latest: FredObservation | null;
     previous: FredObservation | null;
     change: number | null;
     changePct: number | null;
+    retrievedAt?: string | null;
     cached: boolean;
+    stale?: boolean;
     cachedAt: string | null;
+    warning?: string;
     error?: string;
   }>;
 }
@@ -192,8 +207,39 @@ export interface WorldBankCompareResponse {
   }>;
   timeline: Array<Record<string, string | number | null>>;
   range: { startYear: number; endYear: number };
+  geography?: string;
+  retrievedAt?: string;
+  warnings?: string[];
   cached: boolean;
   cachedAt: string | null;
+}
+
+export interface WorldBankCountryProfileResponse {
+  dataScope: 'macroeconomic_country_level';
+  countryCode: string;
+  country: string;
+  geography: string;
+  source: string;
+  distinctionNote: string;
+  range: { startYear: number; endYear: number };
+  retrievedAt: string;
+  cached: boolean;
+  cachedAt: string | null;
+  indicators: Array<{
+    meta: WorldBankIndicatorMeta;
+    country: string;
+    countryCode: string;
+    geography: string;
+    latest: { year: string; value: number } | null;
+    previous: { year: string; value: number } | null;
+    change: number | null;
+    points: Array<{ year: string; value: number }>;
+    source: string;
+    retrievedAt: string;
+    cached: boolean;
+    cachedAt: string | null;
+    error?: string;
+  }>;
 }
 
 export class ApiClientError extends Error {
@@ -275,8 +321,13 @@ export const api = {
       `/api/market/search?keywords=${encodeURIComponent(keywords)}`
     ),
 
-  // FRED
-  fredIndicators: () => request<FredIndicatorsResponse>('/api/macro/fred/indicators', {}, 25000),
+  // FRED (strictly U.S. macroeconomic data)
+  fredIndicators: (marketCountry?: string) =>
+    request<FredIndicatorsResponse>(
+      `/api/macro/fred/indicators${marketCountry ? `?marketCountry=${encodeURIComponent(marketCountry)}` : ''}`,
+      {},
+      25000
+    ),
   fredSeries: (id: string, limit = 60) =>
     request<FredSeriesResponse>(`/api/macro/fred/series/${encodeURIComponent(id)}?limit=${limit}`),
 
@@ -291,6 +342,12 @@ export const api = {
   worldBankCompare: (codes: string[], indicator: string, startYear = 2015) =>
     request<WorldBankCompareResponse>(
       `/api/macro/worldbank/countries?codes=${encodeURIComponent(codes.join(','))}&indicator=${encodeURIComponent(indicator)}&startYear=${startYear}`
+    ),
+  worldBankCountryProfile: (countryCode: string, startYear = 2018) =>
+    request<WorldBankCountryProfileResponse>(
+      `/api/macro/worldbank/country-profile?country=${encodeURIComponent(countryCode)}&startYear=${startYear}`,
+      {},
+      25000
     ),
 
   // Gemini AI
@@ -313,13 +370,25 @@ export function buildGeminiPayload(opts: {
   scenarios?: Scenario[];
   allResults?: Record<string, SimulationResult>;
   allScores?: Record<string, RecommendationScore>;
+  benchmarkContext?: BenchmarkResolutionContext;
   macroIndicators?: Array<{
     label: string;
     value: string | number;
     unit: string;
     date: string;
     source: string;
+    geography?: string;
   }>;
+  macroNote?: string;
+  globalComparisonIndicators?: Array<{
+    label: string;
+    value: string | number;
+    unit: string;
+    date: string;
+    source: string;
+    geography?: string;
+  }>;
+  globalComparisonNote?: string;
 }): Record<string, unknown> {
   const {
     company,
@@ -332,7 +401,11 @@ export function buildGeminiPayload(opts: {
     scenarios,
     allResults,
     allScores,
+    benchmarkContext,
     macroIndicators,
+    macroNote,
+    globalComparisonIndicators,
+    globalComparisonNote,
   } = opts;
 
   const payload: Record<string, unknown> = {
@@ -340,6 +413,10 @@ export function buildGeminiPayload(opts: {
       name: company.name,
       industry: company.industry,
       market: company.market,
+      country: company.country,
+      countryCode: company.countryCode,
+      region: company.region,
+      city: company.city,
       currency: company.currency,
       period: company.period,
     },
@@ -443,10 +520,54 @@ export function buildGeminiPayload(opts: {
       .filter(Boolean);
   }
 
-  if (macroIndicators && macroIndicators.length > 0) {
+  if (benchmarkContext) {
+    payload.benchmarks = {
+      summaryNote: benchmarkContext.summaryNote,
+      countrySpecificCount: benchmarkContext.countrySpecificCount,
+      regionSpecificCount: benchmarkContext.regionSpecificCount,
+      industryFallbackCount: benchmarkContext.industryFallbackCount,
+      anyFallbackUsed: benchmarkContext.anyFallbackUsed,
+      records: Object.values(benchmarkContext.records).map((r) => ({
+        metric: r.metric,
+        displayName: r.benchmark.displayName,
+        low: r.benchmark.low,
+        mid: r.benchmark.mid,
+        high: r.benchmark.high,
+        unit: r.benchmark.unit,
+        matchedScope: r.matchedScope,
+        fallbackUsed: r.fallbackUsed,
+        fallbackReason: r.fallbackReason,
+        source: r.benchmark.source,
+        observationPeriod: r.benchmark.observationPeriod || r.benchmark.lastUpdated,
+        currency: r.benchmark.currency ?? null,
+        confidence: r.benchmark.confidence ?? 'Medium',
+        geographicCoverage: r.benchmark.geographicCoverage,
+      })),
+    };
+  }
+
+  if (
+    (macroIndicators && macroIndicators.length > 0) ||
+    (globalComparisonIndicators && globalComparisonIndicators.length > 0)
+  ) {
     payload.macroContext = {
-      note: 'External macroeconomic context (FRED/World Bank) — separate from company-level deterministic model outputs.',
-      indicators: macroIndicators,
+      primaryCountry: company.country || company.countryCode || undefined,
+      geography: company.country
+        ? `${company.country} (Primary Market)`
+        : company.market || undefined,
+      note:
+        macroNote ||
+        'External macroeconomic context — strictly separate from company-level deterministic model outputs and industry benchmarks.',
+      indicators: macroIndicators && macroIndicators.length > 0 ? macroIndicators : undefined,
+      globalComparisonNote:
+        globalComparisonIndicators && globalComparisonIndicators.length > 0
+          ? globalComparisonNote ||
+            'External United States macroeconomic context (FRED) provided ONLY for global comparison — NOT local market data.'
+          : undefined,
+      globalComparisonIndicators:
+        globalComparisonIndicators && globalComparisonIndicators.length > 0
+          ? globalComparisonIndicators
+          : undefined,
     };
   }
 

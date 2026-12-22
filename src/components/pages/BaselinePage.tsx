@@ -35,22 +35,22 @@ export default function BaselinePage() {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <KPI
               label="Revenue"
-              value={formatMoney(baseline.revenue, company.industry)}
+              value={formatMoney(baseline.revenue, company.industry, true, company.currency)}
               badge={<ProvenanceBadge provenance={tags['revenue'].provenance.type} confidence={tags['revenue'].provenance.confidence} />}
             />
             <KPI
               label="Orders"
-              value={formatNumber(baseline.orders)}
+              value={formatNumber(baseline.orders, company.currency)}
               badge={<ProvenanceBadge provenance={tags['orders'].provenance.type} confidence={tags['orders'].provenance.confidence} />}
             />
             <KPI
               label="Customers"
-              value={formatNumber(baseline.customers)}
+              value={formatNumber(baseline.customers, company.currency)}
               badge={<ProvenanceBadge provenance={tags['customers'].provenance.type} confidence={tags['customers'].provenance.confidence} />}
             />
             <KPI
               label="Operating Profit"
-              value={formatMoney(baseline.operatingProfit, company.industry)}
+              value={formatMoney(baseline.operatingProfit, company.industry, true, company.currency)}
               badge={<ProvenanceBadge provenance={tags['operatingProfit'].provenance.type} confidence={tags['operatingProfit'].provenance.confidence} />}
             />
             <KPI
@@ -65,12 +65,12 @@ export default function BaselinePage() {
             />
             <KPI
               label="CAC"
-              value={formatMoney(tags['cac'].value, company.industry)}
+              value={formatMoney(tags['cac'].value, company.industry, true, company.currency)}
               badge={<ProvenanceBadge provenance={tags['cac'].provenance.type} confidence={tags['cac'].provenance.confidence} />}
             />
             <KPI
               label="Marketing Cost"
-              value={formatMoney(baseline.marketingCost, company.industry)}
+              value={formatMoney(baseline.marketingCost, company.industry, true, company.currency)}
               badge={<ProvenanceBadge provenance={tags['marketingSpend'].provenance.type} confidence={tags['marketingSpend'].provenance.confidence} />}
             />
           </div>
@@ -86,6 +86,22 @@ export default function BaselinePage() {
             </div>
           </div>
 
+          {baseline.benchmarkContext && (
+            <div className="p-3 rounded-lg bg-surface-50 border border-surface-200 text-xs text-surface-600 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <strong className="text-surface-800">Market & Benchmark Basis:</strong>{' '}
+                {company.market} ({company.currency}) — {baseline.benchmarkContext.countrySpecificCount} country-specific,{' '}
+                {baseline.benchmarkContext.regionSpecificCount} regional,{' '}
+                {baseline.benchmarkContext.industryFallbackCount} industry fallback record(s).
+              </div>
+              {baseline.benchmarkContext.anyFallbackUsed && (
+                <span className="badge bg-amber-50 text-amber-700 border border-amber-200 text-[10px]">
+                  Industry Fallback Used
+                </span>
+              )}
+            </div>
+          )}
+
           <div className="card p-4 bg-surface-50">
             <h3 className="text-sm font-semibold text-surface-700 mb-3">Calculation Detail</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
@@ -96,7 +112,7 @@ export default function BaselinePage() {
                     {tv.provenance.note && <div className="text-[10px] text-surface-500 mt-0.5 leading-tight">{tv.provenance.note}</div>}
                   </div>
                   <div className="text-right">
-                    <div className="font-mono text-surface-900 text-sm">{formatValueDisplay(key, tv.value, company.industry)}</div>
+                    <div className="font-mono text-surface-900 text-sm">{formatValueDisplay(key, tv.value, company.industry, company.currency)}</div>
                     <ProvenanceBadge
                       provenance={tv.provenance.type}
                       confidence={tv.provenance.confidence}
@@ -121,10 +137,10 @@ function formatLabel(key: string): string {
     .trim();
 }
 
-function formatValueDisplay(key: string, value: number, industry: 'food_delivery' | 'saas'): string {
+function formatValueDisplay(key: string, value: number, industry: 'food_delivery' | 'saas', currency?: import('../../types').Currency): string {
   if (key.includes('Rate') || key === 'discount' || key === 'grossMargin' || key === 'operatingMargin' || key === 'churnRate' || key === 'retentionRate' || key === 'growthRate' || key === 'conversionRate') {
     return `${(value * 100).toFixed(2)}%`;
   }
   if (key === 'priceElasticity' || key === 'deliveryDiscountRate') return value.toFixed(2);
-  return formatMoney(value, industry);
+  return formatMoney(value, industry, true, currency);
 }

@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { useStore, useAutoNav } from '../../state/Store';
 import { nanoid } from 'nanoid';
-import { Scenario, ScenarioType, CaseType, VariableChange } from '../../types';
+import { Scenario, ScenarioType, CaseType, VariableChange, CURRENCY_SYMBOLS } from '../../types';
 import { runScenarioSimulation } from '../../engine/baseline';
 import { runSensitivityAnalysis } from '../../engine/sensitivity';
 import { computeRecommendationScore } from '../../engine/scoring';
 import { generateRisks } from '../../engine/risks';
 import ProvenanceBadge from '../../components/ProvenanceBadge';
-import { formatMoney, formatPercent, getVerdictClasses } from '../../utils/format';
+import { formatMoneySigned as formatCurrencySigned, getVerdictClasses } from '../../utils/format';
 import { GitBranch, Plus, Trash2, ArrowRight, ChevronDown } from 'lucide-react';
 
 const SCENARIO_TYPES: Array<{
@@ -93,17 +93,25 @@ export default function ScenariosPage() {
       provenance: { type: 'UserAssumption', confidence: 'Medium', note: `User-created scenario: ${scenarioName || spec.label}` },
     };
 
+    const currencySymbol = CURRENCY_SYMBOLS[state.company.currency];
+    const marketContext = {
+      countryCode: state.company.countryCode,
+      country: state.company.country,
+      region: state.company.region,
+      currency: state.company.currency,
+    };
+
     const scenario: Scenario = {
       id: nanoid(8),
-      name: scenarioName || `${spec.label} +${changePercent}%`,
-      description: `${spec.displayName} changed by ${changePercent >= 0 ? '+' : ''}${changePercent}% from ₹${currentValue.toLocaleString()} to ₹${newValue.toLocaleString()}`,
+      name: scenarioName || `${spec.label} ${changePercent >= 0 ? '+' : ''}${changePercent}%`,
+      description: `${spec.displayName} changed by ${changePercent >= 0 ? '+' : ''}${changePercent}% from ${currencySymbol}${currentValue.toLocaleString()} to ${currencySymbol}${newValue.toLocaleString()}`,
       type: selectedType,
       variableChanges: [change],
       caseType,
       createdAt: new Date().toISOString(),
     };
 
-    // Run simulation
+    // Run simulation with regional benchmark context
     const result = runScenarioSimulation({
       baseline: state.inputs,
       industry: state.company.industry,
@@ -111,6 +119,7 @@ export default function ScenariosPage() {
       caseType,
       variableChanges: [change],
       scenarioId: scenario.id,
+      marketContext,
     });
 
     // Run sensitivity
@@ -121,13 +130,17 @@ export default function ScenariosPage() {
       scenarioId: scenario.id,
       caseType,
       variableChanges: [change],
+      marketContext,
     });
 
     // Score
     const score = computeRecommendationScore(scenario, result, state.baseline!, state.results);
 
     // Risks
-    const risks = generateRisks(scenario.id, result, sensitivity, score);
+    const risks = generateRisks(scenario.id, result, sensitivity, score, {
+      currency: state.company.currency,
+      industry: state.company.industry,
+    });
 
     dispatch({ type: 'ADD_SCENARIO', payload: scenario });
     dispatch({ type: 'SET_RESULT', payload: { scenarioId: scenario.id, result } });
@@ -194,7 +207,7 @@ export default function ScenariosPage() {
                 />
               </div>
               <div>
-                <label className="label">Change % ({SCENARIO_TYPES.find(s => s.type === selectedType)?.unit || '₹'})</label>
+                <label className="label">Change % ({CURRENCY_SYMBOLS[state.company.currency]})</label>
                 <input
                   type="number"
                   className="input-field"
@@ -203,8 +216,8 @@ export default function ScenariosPage() {
                   step={1}
                 />
                 <div className="text-[10px] text-surface-500 mt-1">
-                  Current: ₹{((state.inputs as any)[SCENARIO_TYPES.find(s => s.type === selectedType)!.variable] as number).toLocaleString()}
-                  → New: ₹{((state.inputs as any)[SCENARIO_TYPES.find(s => s.type === selectedType)!.variable] as number * (1 + changePercent / 100)).toLocaleString()}
+                  Current: {CURRENCY_SYMBOLS[state.company.currency]}{((state.inputs as any)[SCENARIO_TYPES.find(s => s.type === selectedType)!.variable] as number).toLocaleString()}
+                  → New: {CURRENCY_SYMBOLS[state.company.currency]}{((state.inputs as any)[SCENARIO_TYPES.find(s => s.type === selectedType)!.variable] as number * (1 + changePercent / 100)).toLocaleString()}
                 </div>
               </div>
               <div>
@@ -258,10 +271,10 @@ export default function ScenariosPage() {
                     {delta && (
                       <div className="text-xs mt-1 flex items-center gap-3">
                         <span className={delta.profit >= 0 ? 'text-emerald-600 font-medium' : 'text-red-600 font-medium'}>
-                          Profit: {formatMoneySigned(delta.profit, state.company!.industry)}
+                          Profit: {formatCurrencySigned(delta.profit, state.company!.industry, state.company!.currency)}
                         </span>
                         <span className={delta.revenue >= 0 ? 'text-emerald-600' : 'text-red-600'}>
-                          Revenue: {formatMoneySigned(delta.revenue, state.company!.industry)}
+                          Revenue: {formatCurrencySigned(delta.revenue, state.company!.industry, state.company!.currency)}
                         </span>
                         <span className={delta.orders >= 0 ? 'text-emerald-600' : 'text-red-600'}>
                           Orders: {delta.orders >= 0 ? '+' : ''}{delta.orders.toFixed(0)}
@@ -300,12 +313,4 @@ export default function ScenariosPage() {
       )}
     </div>
   );
-}
-
-function formatMoneySigned(value: number, industry: 'food_delivery' | 'saas'): string {
-  const sign = value >= 0 ? '+' : '−';
-  const abs = Math.abs(value);
-  if (Math.abs(abs) > 10000000) return `${sign}₹${(abs / 10000000).toFixed(2)}Cr`;
-  if (Math.abs(abs) > 100000) return `${sign}₹${(abs / 100000).toFixed(2)}L`;
-  return `${sign}₹${abs.toLocaleString()}`;
 }

@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react';
+import { useStore } from '../../state/Store';
+import { getBenchmarkResolutionContext } from '../../data/benchmarks';
+import { isUnitedStatesCountry } from '../../data/markets';
 import {
   api,
   DailySeriesResponse,
@@ -7,6 +10,7 @@ import {
   MarketPreset,
   WorldBankCompareResponse,
   WorldBankCountryMeta,
+  WorldBankCountryProfileResponse,
   WorldBankIndicatorMeta,
 } from '../../services/api';
 import {
@@ -39,7 +43,22 @@ type Tab = 'market' | 'fred' | 'worldbank';
 const LINE_COLORS = ['#2563eb', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4', '#ec4899', '#64748b'];
 
 export default function MarketMacroPage() {
-  const [tab, setTab] = useState<Tab>('market');
+  const { state } = useStore();
+  const company = state.company;
+  const companyCountryCode = company?.countryCode || '';
+  const isUsMarket = isUnitedStatesCountry(companyCountryCode);
+
+  const [tab, setTab] = useState<Tab>(companyCountryCode && !isUsMarket ? 'worldbank' : 'market');
+
+  const benchmarkContext = company
+    ? getBenchmarkResolutionContext({
+        industry: company.industry,
+        countryCode: company.countryCode,
+        country: company.country,
+        region: company.region,
+        companyCurrency: company.currency,
+      })
+    : null;
 
   // ── Alpha Vantage state ──
   const [presets, setPresets] = useState<MarketPreset[]>([]);
@@ -62,8 +81,15 @@ export default function MarketMacroPage() {
   const [wbIndicators, setWbIndicators] = useState<WorldBankIndicatorMeta[]>([]);
   const [wbCountries, setWbCountries] = useState<WorldBankCountryMeta[]>([]);
   const [wbSelectedIndicator, setWbSelectedIndicator] = useState('NY.GDP.MKTP.KD.ZG');
-  const [wbSelectedCodes, setWbSelectedCodes] = useState<string[]>(['IND', 'USA', 'GBR', 'DEU']);
+  const [wbSelectedCodes, setWbSelectedCodes] = useState<string[]>(() => {
+    const defaults = ['IND', 'USA', 'GBR', 'DEU'];
+    if (companyCountryCode && !defaults.includes(companyCountryCode)) {
+      return [companyCountryCode, ...defaults.slice(0, 3)];
+    }
+    return defaults;
+  });
   const [wbData, setWbData] = useState<WorldBankCompareResponse | null>(null);
+  const [wbProfile, setWbProfile] = useState<WorldBankCountryProfileResponse | null>(null);
   const [wbLoading, setWbLoading] = useState(false);
   const [wbError, setWbError] = useState<string | null>(null);
 
@@ -121,7 +147,7 @@ export default function MarketMacroPage() {
     setFredLoading(true);
     setFredError(null);
     try {
-      const summary = await api.fredIndicators();
+      const summary = await api.fredIndicators(companyCountryCode || undefined);
       setFredSummary(summary);
       await loadFredSeries(selectedFredId);
     } catch (err) {
@@ -153,6 +179,14 @@ export default function MarketMacroPage() {
       setWbCountries(catalog.countries);
       const data = await api.worldBankCompare(wbSelectedCodes, wbSelectedIndicator, 2016);
       setWbData(data);
+      if (companyCountryCode) {
+        try {
+          const profile = await api.worldBankCountryProfile(companyCountryCode, 2018);
+          setWbProfile(profile);
+        } catch {
+          // Keep comparison view usable even if profile fails
+        }
+      }
     } catch (err) {
       setWbError(err instanceof Error ? err.message : 'Failed to load World Bank data.');
     } finally {
@@ -201,22 +235,63 @@ export default function MarketMacroPage() {
         </div>
 
         <div className="card-body space-y-4">
-          {/* Distinction banner */}
-          <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 text-xs text-blue-900 flex items-start gap-2">
-            <Info size={14} className="text-blue-600 mt-0.5 flex-shrink-0" />
-            <div>
-              <strong>Macro & Market Data vs. Industry Benchmarks:</strong> Live data on this page comes from
-              Alpha Vantage (public market equities), FRED (U.S. macro indicators), and World Bank (country-level macro data).
-              These provide external context and do <strong>not</strong> alter Strategen's deterministic company model or sourced company-level industry benchmarks.
+          {/* Distinction banner & 4-layer separation */}
+          <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 text-xs text-blue-900 space-y-2">
+            <div className="flex items-start gap-2">
+              <Info size={14} className="text-blue-600 mt-0.5 flex-shrink-0" />
+              <div>
+                <strong>Data Layer Separation:</strong> Strategen keeps four data sources strictly separated — never blending them into a single misleading metric.
+              </div>
+            </div>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 text-[11px]">
+              <div className="bg-white/80 rounded p-2 border border-blue-100"><strong>1. Company Financials:</strong> Deterministic engine outputs</div>
+              <div className="bg-white/80 rounded p-2 border border-blue-100"><strong>2. Industry Benchmarks:</strong> Sourced company-level ranges</div>
+              <div className="bg-white/80 rounded p-2 border border-blue-100"><strong>3. National Macro:</strong> World Bank / FRED (labeled by country)</div>
+              <div className="bg-white/80 rounded p-2 border border-blue-100"><strong>4. AI Interpretation:</strong> Gemini narrative grounded in #1–#3</div>
             </div>
           </div>
+
+          {/* Selected Company Market & Benchmark Availability */}
+          {company && benchmarkContext && (
+            <div className="rounded-lg border border-surface-200 bg-surface-50 p-3.5 text-xs space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-semibold text-surface-900">Selected Company Market:</span>{' '}
+                  <span className="text-surface-800">{company.market}</span>
+                  {company.countryCode && (
+                    <span className="ml-1.5 font-mono text-[10px] px-1.5 py-0.5 rounded bg-white border border-surface-200">
+                      {company.countryCode}
+                    </span>
+                  )}
+                  {company.region && <span className="text-surface-500"> • {company.region}</span>}
+                  <span className="text-surface-500"> • Currency: {company.currency}</span>
+                </div>
+                <span
+                  className={`badge text-[10px] ${
+                    benchmarkContext.anyFallbackUsed
+                      ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                  }`}
+                >
+                  {benchmarkContext.countrySpecificCount > 0 && !benchmarkContext.anyFallbackUsed
+                    ? 'Country-Specific Benchmarks'
+                    : benchmarkContext.anyFallbackUsed
+                    ? 'Industry Benchmark Fallback Active'
+                    : 'Industry Benchmarks'}
+                </span>
+              </div>
+              <div className="text-[11px] text-surface-600">
+                {benchmarkContext.summaryNote}
+              </div>
+            </div>
+          )}
 
           {/* Tab selector */}
           <div className="flex border-b border-surface-200 overflow-x-auto">
             {[
-              { id: 'market' as Tab, label: 'Market Trends (Alpha Vantage)', icon: TrendingUp },
-              { id: 'fred' as Tab, label: 'US Macro (FRED)', icon: Landmark },
-              { id: 'worldbank' as Tab, label: 'Global Macro (World Bank)', icon: Globe },
+              { id: 'worldbank' as Tab, label: company?.country ? `${company.country} & Global Macro (World Bank)` : 'Global Macro (World Bank)', icon: Globe },
+              { id: 'fred' as Tab, label: 'U.S. Macro (FRED)', icon: Landmark },
+              { id: 'market' as Tab, label: 'Public Market Trends (Alpha Vantage)', icon: TrendingUp },
             ].map((t) => {
               const Icon = t.icon;
               return (
@@ -378,8 +453,21 @@ export default function MarketMacroPage() {
           {/* ── Tab 2: FRED ── */}
           {tab === 'fred' && (
             <div className="space-y-4">
+              {company && !isUsMarket && (
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+                  <AlertCircle size={14} className="mt-0.5 flex-shrink-0 text-amber-600" />
+                  <div>
+                    <strong>Geography Warning — United States Data Only:</strong> Your selected primary market is{' '}
+                    <strong>{company.market}</strong>, not the United States. FRED indicators below represent{' '}
+                    <strong>U.S. macroeconomic conditions only</strong> and are shown strictly for global comparison.
+                    Use the World Bank tab for <strong>{company.country || 'local country'}</strong> macroeconomic indicators.
+                  </div>
+                </div>
+              )}
               <div className="flex items-center justify-between">
-                <div className="text-xs text-surface-500">Click any indicator to inspect its historical trend.</div>
+                <div className="text-xs text-surface-500">
+                  Geography: <strong>United States</strong> • Click any indicator to inspect its historical trend.
+                </div>
                 <button onClick={loadFred} className="btn-secondary py-1.5 px-3 text-xs" disabled={fredLoading}>
                   <RefreshCw size={12} className={fredLoading ? 'animate-spin' : ''} />
                   Refresh
@@ -499,6 +587,47 @@ export default function MarketMacroPage() {
           {/* ── Tab 3: World Bank ── */}
           {tab === 'worldbank' && (
             <div className="space-y-4">
+              {wbProfile && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-surface-800">
+                      Primary Market Macroeconomic Snapshot — {wbProfile.country} ({wbProfile.countryCode})
+                    </div>
+                    <div className="text-[11px] text-surface-500">
+                      National Macro • Updated {new Date(wbProfile.retrievedAt).toLocaleDateString()} • {wbProfile.cached ? 'Cached' : 'Live'}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                    {wbProfile.indicators.map((ind) => (
+                      <div key={ind.meta.code} className="card p-3 bg-white">
+                        <div className="text-[10px] uppercase tracking-wide text-surface-500 mb-1">
+                          {ind.country} • {ind.meta.code}
+                        </div>
+                        <div className="text-xs font-medium text-surface-800 leading-snug mb-1">{ind.meta.label}</div>
+                        {ind.latest ? (
+                          <>
+                            <div className="text-lg font-bold text-surface-900">
+                              {ind.latest.value.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                              <span className="text-xs font-normal text-surface-500 ml-1">{ind.meta.unit}</span>
+                            </div>
+                            <div className="text-[10px] text-surface-500 mt-1">
+                              Obs Year: {ind.latest.year}
+                              {ind.change !== null && (
+                                <span className={`ml-1.5 font-medium ${ind.change >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                                  ({ind.change >= 0 ? '+' : ''}{ind.change.toFixed(2)})
+                                </span>
+                              )}
+                            </div>
+                          </>
+                        ) : (
+                          <div className="text-xs text-surface-400">{ind.error || 'Unavailable'}</div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
                   <label className="label">Macroeconomic Indicator (Country-Level)</label>
@@ -614,7 +743,9 @@ export default function MarketMacroPage() {
                   <div className="text-[11px] text-surface-500 bg-surface-50 border border-surface-200 rounded-lg p-3 flex items-start gap-2">
                     <Database size={13} className="text-surface-400 mt-0.5 flex-shrink-0" />
                     <div>
-                      <strong>{wbData.source}</strong> • {wbData.cached ? 'Cached' : 'Live'} — {wbData.distinctionNote}
+                      <strong>{wbData.source}</strong> • {wbData.cached ? 'Cached' : 'Live'}
+                      {wbData.retrievedAt && <> • Retrieved {new Date(wbData.retrievedAt).toLocaleString()}</>}
+                      {' — '}{wbData.distinctionNote}
                     </div>
                   </div>
                 </div>

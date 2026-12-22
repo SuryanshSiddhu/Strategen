@@ -5,10 +5,11 @@ export class ApiError extends Error {
   code: string;
   provider?: string;
   retryable: boolean;
+  retryAfterMs?: number;
 
   constructor(
     message: string,
-    opts: { status?: number; code?: string; provider?: string; retryable?: boolean } = {}
+    opts: { status?: number; code?: string; provider?: string; retryable?: boolean; retryAfterMs?: number } = {}
   ) {
     super(redactSecrets(message));
     this.name = 'ApiError';
@@ -16,7 +17,36 @@ export class ApiError extends Error {
     this.code = opts.code ?? 'UPSTREAM_ERROR';
     this.provider = opts.provider;
     this.retryable = opts.retryable ?? false;
+    this.retryAfterMs = opts.retryAfterMs;
   }
+}
+
+export function parseRetryAfterMs(headerValue: string | null | undefined, maxMs = 15000): number | undefined {
+  if (!headerValue) return undefined;
+  const trimmed = headerValue.trim();
+  if (/^\d+(\.\d+)?$/.test(trimmed)) {
+    return Math.min(Math.max(0, Math.round(Number.parseFloat(trimmed) * 1000)), maxMs);
+  }
+  const parsedDate = Date.parse(trimmed);
+  if (Number.isFinite(parsedDate)) {
+    const delta = parsedDate - Date.now();
+    if (delta > 0) return Math.min(delta, maxMs);
+  }
+  return undefined;
+}
+
+export function computeBackoffDelayMs(attempt: number, baseMs = 500, maxMs = 8000, retryAfterMs?: number): number {
+  if (retryAfterMs !== undefined && retryAfterMs > 0) {
+    // Respect Retry-After with small positive jitter
+    return Math.min(maxMs, retryAfterMs + Math.round(Math.random() * 250));
+  }
+  const exp = Math.min(maxMs, baseMs * Math.pow(2, attempt));
+  // Full-range jitter around 0.5x–1.0x of exponential delay
+  return Math.round(exp * (0.5 + Math.random() * 0.5));
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export async function fetchJsonWithTimeout<T>(
@@ -45,18 +75,30 @@ export async function fetchJsonWithTimeout<T>(
       } catch {
         // ignore read error
       }
+      const retryAfterMs = parseRetryAfterMs(res.headers.get('retry-after'));
       throw new ApiError(
         `${options.provider} request failed (${res.status}): ${detail}`,
         {
-          status: res.status === 429 ? 429 : 502,
-          code: res.status === 429 ? 'RATE_LIMITED' : 'UPSTREAM_HTTP_ERROR',
+          status: res.status === 429 ? 429 : res.status === 503 ? 503 : 502,
+          code: res.status === 429 ? 'RATE_LIMITED' : res.status === 503 ? 'SERVICE_UNAVAILABLE' : 'UPSTREAM_HTTP_ERROR',
           provider: options.provider,
           retryable: res.status === 429 || res.status >= 500,
+          retryAfterMs,
         }
       );
     }
 
-    const data = (await res.json()) as T;
+    let data: T;
+    try {
+      data = (await res.json()) as T;
+    } catch {
+      throw new ApiError(`${options.provider} returned invalid JSON payload.`, {
+        status: 502,
+        code: 'INVALID_JSON',
+        provider: options.provider,
+        retryable: false,
+      });
+    }
     return { data, status: res.status, headers: res.headers };
   } catch (err: unknown) {
     if (err instanceof ApiError) throw err;
@@ -84,6 +126,49 @@ export async function fetchJsonWithTimeout<T>(
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function fetchJsonWithRetry<T>(
+  url: string,
+  options: {
+    timeoutMs?: number;
+    provider: string;
+    headers?: Record<string, string>;
+    maxRetries?: number;
+    baseDelayMs?: number;
+    maxDelayMs?: number;
+    validate?: (data: T) => void;
+    retryOn429?: boolean;
+  }
+): Promise<{ data: T; status: number; headers: Headers; attempts: number }> {
+  const maxRetries = options.maxRetries ?? 2;
+  const retryOn429 = options.retryOn429 ?? true;
+  let lastErr: unknown;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const result = await fetchJsonWithTimeout<T>(url, options);
+      if (options.validate) options.validate(result.data);
+      return { ...result, attempts: attempt + 1 };
+    } catch (err: unknown) {
+      lastErr = err;
+      const isApiErr = err instanceof ApiError;
+      const canRetry =
+        attempt < maxRetries &&
+        isApiErr &&
+        err.retryable &&
+        (retryOn429 || err.status !== 429);
+      if (!canRetry) throw err;
+      const delay = computeBackoffDelayMs(
+        attempt,
+        options.baseDelayMs ?? 450,
+        options.maxDelayMs ?? 5000,
+        isApiErr ? err.retryAfterMs : undefined
+      );
+      await sleep(delay);
+    }
+  }
+  throw lastErr;
 }
 
 export class SlidingWindowRateLimiter {

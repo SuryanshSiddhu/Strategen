@@ -8,16 +8,22 @@ import {
   SensitivityResult,
   RecommendationScore,
   Confidence,
+  Currency,
+  Industry,
 } from '../types';
 import { nanoid } from 'nanoid';
+import { formatMoney } from '../utils/format';
 
 export function generateRisks(
   scenarioId: string,
   result: SimulationResult,
   sensitivity: SensitivityResult,
-  score: RecommendationScore
+  score: RecommendationScore,
+  opts?: { currency?: Currency; industry?: Industry }
 ): Risk[] {
   const risks: Risk[] = [];
+  const industry: Industry = opts?.industry ?? 'food_delivery';
+  const currency: Currency | undefined = opts?.currency ?? result.currency;
 
   // ─── Risk 1: Low-confidence assumptions ───────────────────────────────────
   const lowConfidenceAssumptions = Object.entries(result.taggedValues)
@@ -43,9 +49,9 @@ export function generateRisks(
     risks.push({
       id: nanoid(8),
       title: `${mv.displayName} is the most sensitive variable`,
-      description: `The sensitivity analysis shows ${mv.displayName} has the largest potential impact on profit (₹${(mv.impact / 10000000).toFixed(1)}Cr range). A 20% swing in this variable would materially change the outcome.`,
+      description: `The sensitivity analysis shows ${mv.displayName} has the largest potential impact on profit (${formatMoney(mv.impact, industry, true, currency)} range). A 20% swing in this variable would materially change the outcome.`,
       severity: 'high',
-      trigger: `${mv.displayName} moves to ${formatRange(mv.low, mv.high)} from current ${mv.currentValue.toFixed(2)}`,
+      trigger: `${mv.displayName} moves to ${formatRange(mv.low, mv.high, industry, currency)} from current ${mv.currentValue.toFixed(2)}`,
       relatedAssumption: mv.name,
       confidence: 'Medium' as Confidence,
     });
@@ -56,7 +62,7 @@ export function generateRisks(
     risks.push({
       id: nanoid(8),
       title: 'Scenario creates operating loss',
-      description: `This scenario results in an operating loss of ₹${(Math.abs(result.operatingProfit) / 10000000).toFixed(1)}Cr. The scenario should not be pursued without a clear path to profitability.`,
+      description: `This scenario results in an operating loss of ${formatMoney(Math.abs(result.operatingProfit), industry, true, currency)}. The scenario should not be pursued without a clear path to profitability.`,
       severity: 'high',
       trigger: 'Operating profit remains negative',
       relatedAssumption: 'operatingProfit',
@@ -111,8 +117,8 @@ function formatVariableName(key: string): string {
     .trim();
 }
 
-function formatRange(low: number, high: number): string {
-  if (high > 1000) return `₹${(low / 10000000).toFixed(1)}–${(high / 10000000).toFixed(1)}Cr`;
+function formatRange(low: number, high: number, industry: Industry, currency?: Currency): string {
+  if (high > 1000) return `${formatMoney(low, industry, true, currency)}–${formatMoney(high, industry, true, currency)}`;
   if (high > 1) return `${low.toFixed(2)}–${high.toFixed(2)}`;
   return `${(low * 100).toFixed(0)}%–${(high * 100).toFixed(0)}%`;
 }

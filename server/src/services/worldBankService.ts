@@ -1,6 +1,6 @@
 import { TTL } from '../config.js';
 import { sharedCache } from '../cache.js';
-import { ApiError, fetchJsonWithTimeout } from '../http.js';
+import { ApiError, fetchJsonWithRetry } from '../http.js';
 
 export interface WorldBankIndicatorMeta {
   code: string;
@@ -52,10 +52,17 @@ export const WORLD_BANK_COUNTRIES: WorldBankCountryMeta[] = [
   { code: 'USA', name: 'United States' },
   { code: 'GBR', name: 'United Kingdom' },
   { code: 'DEU', name: 'Germany' },
-  { code: 'JPN', name: 'Japan' },
+  { code: 'FRA', name: 'France' },
+  { code: 'NLD', name: 'Netherlands' },
+  { code: 'IRL', name: 'Ireland' },
+  { code: 'ESP', name: 'Spain' },
   { code: 'SGP', name: 'Singapore' },
+  { code: 'JPN', name: 'Japan' },
   { code: 'CHN', name: 'China' },
+  { code: 'AUS', name: 'Australia' },
+  { code: 'CAN', name: 'Canada' },
   { code: 'BRA', name: 'Brazil' },
+  { code: 'ARE', name: 'United Arab Emirates' },
 ];
 
 interface WBRow {
@@ -109,12 +116,34 @@ function validateCountryCodes(raw: string): string[] {
   return [...new Set(codes)];
 }
 
+export interface WorldBankCompareResult {
+  dataScope: 'macroeconomic_country_level';
+  geography: string;
+  distinctionNote: string;
+  source: string;
+  indicator: WorldBankIndicatorMeta;
+  countries: Array<{
+    code: string;
+    name: string;
+    points: Array<{ year: string; value: number }>;
+    latest: { year: string; value: number } | null;
+    previous: { year: string; value: number } | null;
+    change: number | null;
+  }>;
+  timeline: Array<Record<string, string | number | null>>;
+  range: { startYear: number; endYear: number };
+  retrievedAt: string;
+  warnings?: string[];
+  cached: boolean;
+  cachedAt: string | null;
+}
+
 export async function compareCountries(opts: {
   codes?: string;
   indicator?: string;
   startYear?: number;
   endYear?: number;
-}) {
+}): Promise<WorldBankCompareResult> {
   const codes = validateCountryCodes(opts.codes || 'IND,USA,GBR,DEU,JPN');
   const indicator = validateIndicator(opts.indicator || 'NY.GDP.MKTP.KD.ZG');
   const startYear = opts.startYear ?? 2015;
@@ -123,7 +152,7 @@ export async function compareCountries(opts: {
   const cacheKey = `wb:compare:${codes.join('-')}:${indicator.code}:${startYear}:${endYear}`;
   const cached = sharedCache.get(cacheKey);
   if (cached.hit && cached.value) {
-    return { ...(cached.value as Record<string, unknown>), cached: true, cachedAt: cached.cachedAt };
+    return { ...(cached.value as WorldBankCompareResult), cached: true, cachedAt: cached.cachedAt };
   }
 
   const perPage = Math.min(Math.max(endYear - startYear + 2, 10), 20);
@@ -141,9 +170,20 @@ export async function compareCountries(opts: {
     } else {
       try {
         const url = `https://api.worldbank.org/v2/country/${encodeURIComponent(code)}/indicator/${encodeURIComponent(indicator.code)}?format=json&per_page=${perPage}`;
-        const { data } = await fetchJsonWithTimeout<unknown[]>(url, {
+        const { data } = await fetchJsonWithRetry<unknown[]>(url, {
           provider: 'World Bank',
           timeoutMs: 10000,
+          maxRetries: 2,
+          validate: (payload) => {
+            if (!Array.isArray(payload)) {
+              throw new ApiError('Unexpected World Bank response format.', {
+                status: 502,
+                code: 'INVALID_RESPONSE',
+                provider: 'World Bank',
+                retryable: false,
+              });
+            }
+          },
         });
         rows = Array.isArray(data?.[1]) ? (data[1] as WBRow[]) : [];
         sharedCache.set(countryCacheKey, rows, TTL.worldBankMs);
@@ -207,8 +247,10 @@ export async function compareCountries(opts: {
     return point;
   });
 
+  const retrievedAt = new Date().toISOString();
   const payload = {
     dataScope: 'macroeconomic_country_level' as const,
+    geography: countries.map((c) => c.name).join(', '),
     distinctionNote:
       'Country-level macroeconomic data from the World Bank Open Data API. Do NOT conflate these figures with Strategen company-level industry benchmarks (e.g., elasticity, churn, CAC payback).',
     source: 'World Bank Open Data API v2 (public, no key required)',
@@ -216,6 +258,8 @@ export async function compareCountries(opts: {
     countries,
     timeline,
     range: { startYear, endYear },
+    retrievedAt,
+    warnings: warnings.length > 0 ? warnings : undefined,
     cached: false,
     cachedAt: null as string | null,
   };
@@ -235,4 +279,93 @@ export async function getCountryHistory(opts: {
     startYear: opts.startYear ?? 2010,
     endYear: opts.endYear ?? new Date().getFullYear(),
   });
+}
+
+export async function getCountryMacroProfile(opts: {
+  country: string;
+  startYear?: number;
+  endYear?: number;
+}) {
+  const [countryCode] = validateCountryCodes(opts.country);
+  const countryMeta = WORLD_BANK_COUNTRIES.find((c) => c.code === countryCode) || {
+    code: countryCode,
+    name: countryCode,
+  };
+  const startYear = opts.startYear ?? 2018;
+  const endYear = opts.endYear ?? new Date().getFullYear();
+
+  const cacheKey = `wb:profile:${countryCode}:${startYear}:${endYear}`;
+  const cached = sharedCache.get(cacheKey);
+  if (cached.hit && cached.value) {
+    return { ...(cached.value as Record<string, unknown>), cached: true, cachedAt: cached.cachedAt };
+  }
+
+  const settled = await Promise.allSettled(
+    WORLD_BANK_INDICATORS.map((ind) =>
+      compareCountries({ codes: countryCode, indicator: ind.code, startYear, endYear })
+    )
+  );
+
+  const indicators = WORLD_BANK_INDICATORS.map((meta, idx) => {
+    const res = settled[idx];
+    if (res.status === 'fulfilled') {
+      const entry = res.value.countries?.[0] as
+        | {
+            code: string;
+            name: string;
+            latest: { year: string; value: number } | null;
+            previous: { year: string; value: number } | null;
+            change: number | null;
+            points: Array<{ year: string; value: number }>;
+          }
+        | undefined;
+      return {
+        meta,
+        country: entry?.name || countryMeta.name,
+        countryCode,
+        geography: `${entry?.name || countryMeta.name} (National Macro)`,
+        latest: entry?.latest ?? null,
+        previous: entry?.previous ?? null,
+        change: entry?.change ?? null,
+        points: entry?.points ?? [],
+        source: 'World Bank Open Data API v2',
+        retrievedAt: res.value.retrievedAt,
+        cached: Boolean(res.value.cached),
+        cachedAt: res.value.cachedAt,
+        error: entry?.latest ? undefined : 'No recent observation available from World Bank.',
+      };
+    }
+    return {
+      meta,
+      country: countryMeta.name,
+      countryCode,
+      geography: `${countryMeta.name} (National Macro)`,
+      latest: null,
+      previous: null,
+      change: null,
+      points: [],
+      source: 'World Bank Open Data API v2',
+      retrievedAt: new Date().toISOString(),
+      cached: false,
+      cachedAt: null,
+      error: res.reason instanceof Error ? res.reason.message : 'Indicator unavailable',
+    };
+  });
+
+  const payload = {
+    dataScope: 'macroeconomic_country_level' as const,
+    countryCode,
+    country: countryMeta.name,
+    geography: `${countryMeta.name} (National Macro)`,
+    source: 'World Bank Open Data API v2 (public, no key required)',
+    distinctionNote:
+      'Country-level macroeconomic indicators from World Bank Open Data. Distinct from company financials and company-level industry benchmarks.',
+    range: { startYear, endYear },
+    retrievedAt: new Date().toISOString(),
+    indicators,
+    cached: false,
+    cachedAt: null as string | null,
+  };
+  payload.cachedAt = sharedCache.set(cacheKey, payload, TTL.worldBankMs);
+  return payload;
 }

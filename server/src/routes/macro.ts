@@ -3,6 +3,7 @@ import { FRED_INDICATORS, getAllFredIndicators, getFredSeries } from '../service
 import {
   compareCountries,
   getCountryHistory,
+  getCountryMacroProfile,
   WORLD_BANK_COUNTRIES,
   WORLD_BANK_INDICATORS,
 } from '../services/worldBankService.js';
@@ -18,9 +19,10 @@ router.get('/fred/catalog', (_req, res) => {
   });
 });
 
-router.get('/fred/indicators', async (_req, res, next) => {
+router.get('/fred/indicators', async (req, res, next) => {
   try {
-    const data = await getAllFredIndicators();
+    const marketCountry = typeof req.query.marketCountry === 'string' ? req.query.marketCountry : undefined;
+    const data = await getAllFredIndicators({ marketCountry });
     res.json(data);
   } catch (err) {
     next(err);
@@ -82,6 +84,30 @@ router.get('/worldbank/history', async (req, res, next) => {
     const data = await getCountryHistory({
       country,
       indicator,
+      startYear: Number.isFinite(startYear) ? startYear : undefined,
+      endYear: Number.isFinite(endYear) ? endYear : undefined,
+    });
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/worldbank/country-profile', async (req, res, next) => {
+  try {
+    const country = typeof req.query.country === 'string' ? req.query.country : '';
+    if (!country.trim()) {
+      res.status(400).json({
+        error: 'Provide an ISO-3 country code via ?country=IND.',
+        code: 'VALIDATION_ERROR',
+        provider: 'World Bank',
+      });
+      return;
+    }
+    const startYear = typeof req.query.startYear === 'string' ? Number.parseInt(req.query.startYear, 10) : undefined;
+    const endYear = typeof req.query.endYear === 'string' ? Number.parseInt(req.query.endYear, 10) : undefined;
+    const data = await getCountryMacroProfile({
+      country,
       startYear: Number.isFinite(startYear) ? startYear : undefined,
       endYear: Number.isFinite(endYear) ? endYear : undefined,
     });

@@ -39,7 +39,7 @@ export default function SensitivityPage() {
             <div className="text-xs font-medium text-surface-700 mb-1">Most Impactful Variable</div>
             <div className="text-2xl font-bold text-surface-900">{sensitivity.mostImpactful.displayName}</div>
             <div className="text-sm text-surface-500 mt-1">
-              Profit swings by {formatMoney(sensitivity.mostImpactful.impact, state.company!.industry)} across the full range of possible values.
+              Profit swings by {formatMoney(sensitivity.mostImpactful.impact, state.company!.industry, true, state.company!.currency)} across the full range of possible values.
               A 20% swing in this variable would materially change the outcome.
             </div>
           </div>
@@ -61,15 +61,15 @@ export default function SensitivityPage() {
                     <div className="mt-1.5 grid grid-cols-3 gap-2 text-xs">
                       <div className="text-center">
                         <div className="text-surface-500">Low</div>
-                        <div className="font-mono text-red-600">{formatValue(v.low, state.company!.industry)}</div>
+                        <div className="font-mono text-red-600">{formatValue(v.low, state.company!.industry, state.company!.currency)}</div>
                       </div>
                       <div className="text-center bg-surface-50 rounded py-1">
                         <div className="text-surface-500">Current</div>
-                        <div className="font-mono text-surface-900 font-medium">{formatValue(v.currentValue, state.company!.industry)}</div>
+                        <div className="font-mono text-surface-900 font-medium">{formatValue(v.currentValue, state.company!.industry, state.company!.currency)}</div>
                       </div>
                       <div className="text-center">
                         <div className="text-surface-500">High</div>
-                        <div className="font-mono text-emerald-600">{formatValue(v.high, state.company!.industry)}</div>
+                        <div className="font-mono text-emerald-600">{formatValue(v.high, state.company!.industry, state.company!.currency)}</div>
                       </div>
                     </div>
                     <div className="mt-2 h-2 bg-surface-100 rounded-full overflow-hidden">
@@ -107,9 +107,8 @@ export default function SensitivityPage() {
   );
 }
 
-function formatValue(value: number, industry: 'food_delivery' | 'saas'): string {
-  if (Math.abs(value) > 10000000) return `₹${(value / 10000000).toFixed(1)}Cr`;
-  if (Math.abs(value) > 100000) return `₹${(value / 100000).toFixed(1)}L`;
+function formatValue(value: number, industry: 'food_delivery' | 'saas', currency?: import('../../types').Currency): string {
+  if (Math.abs(value) > 1000) return formatMoney(value, industry, true, currency);
   if (Math.abs(value) > 10) return value.toFixed(0);
   return value.toFixed(3);
 }

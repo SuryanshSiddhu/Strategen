@@ -1,6 +1,6 @@
 import { config, TTL } from '../config.js';
 import { sharedCache } from '../cache.js';
-import { ApiError, fetchJsonWithTimeout, SlidingWindowRateLimiter } from '../http.js';
+import { ApiError, fetchJsonWithRetry, SlidingWindowRateLimiter } from '../http.js';
 
 // Free-tier safe limiter: 5 requests/minute, 25 requests/day
 const limiter = new SlidingWindowRateLimiter({
@@ -155,8 +155,10 @@ export async function getDailySeries(rawSymbol: string): Promise<DailySeriesResp
   try {
     const url = `https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol=${encodeURIComponent(symbol)}&outputsize=compact&apikey=${encodeURIComponent(config.alphaVantageApiKey)}`;
     limiter.record();
-    const { data } = await fetchJsonWithTimeout<Record<string, unknown>>(url, {
+    const { data } = await fetchJsonWithRetry<Record<string, unknown>>(url, {
       provider: 'Alpha Vantage',
+      maxRetries: 1,
+      retryOn429: false,
     });
     checkAlphaVantagePayload(data, symbol);
 
@@ -298,8 +300,10 @@ export async function getGlobalQuote(rawSymbol: string) {
 
   const url = `https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol=${encodeURIComponent(symbol)}&apikey=${encodeURIComponent(config.alphaVantageApiKey)}`;
   limiter.record();
-  const { data } = await fetchJsonWithTimeout<Record<string, unknown>>(url, {
+  const { data } = await fetchJsonWithRetry<Record<string, unknown>>(url, {
     provider: 'Alpha Vantage',
+    maxRetries: 1,
+    retryOn429: false,
   });
   checkAlphaVantagePayload(data, symbol);
 
@@ -363,8 +367,10 @@ export async function searchSymbols(keywords: string) {
 
   const url = `https://www.alphavantage.co/query?function=SYMBOL_SEARCH&keywords=${encodeURIComponent(clean)}&apikey=${encodeURIComponent(config.alphaVantageApiKey)}`;
   limiter.record();
-  const { data } = await fetchJsonWithTimeout<Record<string, unknown>>(url, {
+  const { data } = await fetchJsonWithRetry<Record<string, unknown>>(url, {
     provider: 'Alpha Vantage',
+    maxRetries: 1,
+    retryOn429: false,
   });
   checkAlphaVantagePayload(data, clean);
 

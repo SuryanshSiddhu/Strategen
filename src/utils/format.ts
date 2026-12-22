@@ -1,41 +1,73 @@
-import { Industry, SimulationResult } from '../types';
+import { Currency, CURRENCY_SYMBOLS, Industry } from '../types';
 
-const SAAS_FACTOR = 83.33; // 1 Lakh USD ≈ 83.33 Lakh INR (approx; converts SaaS USD to ₹Cr scale)
-
-export function formatMoney(value: number, industry: Industry, abbreviated = true): string {
-  if (industry === 'saas') {
-    if (Math.abs(value) > 1000000) {
-      return `$${(value / 1000000).toFixed(2)}M`;
-    }
-    return `$${value.toLocaleString()}`;
-  }
-  // food_delivery uses INR
-  if (abbreviated) {
-    if (Math.abs(value) > 10000000) {
-      return `₹${(value / 10000000).toFixed(2)}Cr`;
-    }
-    if (Math.abs(value) > 100000) {
-      return `₹${(value / 100000).toFixed(2)}L`;
-    }
-    return `₹${value.toLocaleString()}`;
-  }
-  return `₹${value.toLocaleString()}`;
+export function resolveCurrency(industry: Industry, currency?: Currency): Currency {
+  if (currency) return currency;
+  return industry === 'saas' ? 'USD' : 'INR';
 }
 
-export function formatMoneySigned(value: number, industry: Industry): string {
+export function formatMoney(
+  value: number,
+  industry: Industry,
+  abbreviated = true,
+  currency?: Currency
+): string {
+  const cur = resolveCurrency(industry, currency);
+  const symbol = CURRENCY_SYMBOLS[cur];
+  const abs = Math.abs(value);
+  const sign = value < 0 ? '−' : '';
+
+  if (cur === 'INR') {
+    if (abbreviated) {
+      if (abs >= 10_000_000) {
+        return `${sign}${symbol}${(abs / 10_000_000).toFixed(2)}Cr`;
+      }
+      if (abs >= 100_000) {
+        return `${sign}${symbol}${(abs / 100_000).toFixed(2)}L`;
+      }
+    }
+    return `${sign}${symbol}${abs.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+  }
+
+  // USD, EUR, GBP use standard international K / M / B scaling
+  if (abbreviated) {
+    if (abs >= 1_000_000_000) {
+      return `${sign}${symbol}${(abs / 1_000_000_000).toFixed(2)}B`;
+    }
+    if (abs >= 1_000_000) {
+      return `${sign}${symbol}${(abs / 1_000_000).toFixed(2)}M`;
+    }
+    if (abs >= 10_000) {
+      return `${sign}${symbol}${(abs / 1_000).toFixed(1)}K`;
+    }
+  }
+  return `${sign}${symbol}${abs.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+}
+
+export function formatMoneySigned(
+  value: number,
+  industry: Industry,
+  currency?: Currency
+): string {
   const sign = value >= 0 ? '+' : '−';
-  return `${sign}${formatMoney(Math.abs(value), industry)}`;
+  return `${sign}${formatMoney(Math.abs(value), industry, true, currency)}`;
 }
 
 export function formatPercent(value: number, decimals = 1): string {
   return `${(value * 100).toFixed(decimals)}%`;
 }
 
-export function formatNumber(value: number): string {
-  if (Math.abs(value) > 10000000) return `${(value / 10000000).toFixed(2)}Cr`;
-  if (Math.abs(value) > 100000) return `${(value / 100000).toFixed(2)}L`;
-  if (Math.abs(value) > 1000) return `${(value / 1000).toFixed(1)}K`;
-  return value.toLocaleString();
+export function formatNumber(value: number, currency?: Currency): string {
+  const abs = Math.abs(value);
+  const sign = value < 0 ? '−' : '';
+  if (currency === 'INR') {
+    if (abs >= 10_000_000) return `${sign}${(abs / 10_000_000).toFixed(2)}Cr`;
+    if (abs >= 100_000) return `${sign}${(abs / 100_000).toFixed(2)}L`;
+    if (abs >= 1_000) return `${sign}${(abs / 1_000).toFixed(1)}K`;
+    return `${sign}${abs.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+  }
+  if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(2)}M`;
+  if (abs >= 1_000) return `${sign}${(abs / 1_000).toFixed(1)}K`;
+  return `${sign}${abs.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
 }
 
 export function getVerdictClasses(verdict: string): string {

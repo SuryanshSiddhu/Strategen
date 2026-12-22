@@ -11,7 +11,7 @@ import {
   ScenarioType,
   VariableChange,
 } from '../types';
-import { runScenarioSimulation } from './baseline';
+import { runScenarioSimulation, MarketContextInput } from './baseline';
 
 export interface SensitivityInputs {
   scenarioInputs: BusinessInputs;
@@ -20,6 +20,7 @@ export interface SensitivityInputs {
   scenarioId: string;
   caseType: CaseType;
   variableChanges: VariableChange[];
+  marketContext?: MarketContextInput;
 }
 
 // ─── Variables to test ────────────────────────────────────────────────────────
@@ -49,6 +50,7 @@ export function runSensitivityAnalysis(inputs: SensitivityInputs): SensitivityRe
     caseType: inputs.caseType,
     variableChanges: inputs.variableChanges,
     scenarioId: inputs.scenarioId,
+    marketContext: inputs.marketContext,
   });
 
   const baselineProfit = baselineResult.operatingProfit;
@@ -71,6 +73,7 @@ export function runSensitivityAnalysis(inputs: SensitivityInputs): SensitivityRe
       caseType: inputs.caseType,
       variableChanges: [],
       scenarioId: inputs.scenarioId + '_sens_low',
+      marketContext: inputs.marketContext,
     });
 
     // Run simulation with high value
@@ -83,6 +86,7 @@ export function runSensitivityAnalysis(inputs: SensitivityInputs): SensitivityRe
       caseType: inputs.caseType,
       variableChanges: [],
       scenarioId: inputs.scenarioId + '_sens_high',
+      marketContext: inputs.marketContext,
     });
 
     // Impact = range of profit outcomes (high profit - low profit)

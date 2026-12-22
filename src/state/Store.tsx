@@ -1,9 +1,43 @@
 import { createContext, useContext, useReducer, useEffect, ReactNode } from 'react';
-import { AppState, AppAction, AppView, Scenario, SimulationResult, SensitivityResult, RecommendationScore, Risk } from '../types';
-import { runBaselineModel, runScenarioSimulation } from '../engine/baseline';
+import { AppState, AppAction, AppView, Company, Scenario, SimulationResult, SensitivityResult, RecommendationScore, Risk } from '../types';
+import { runBaselineModel, runScenarioSimulation, validateInputsAgainstBenchmarks } from '../engine/baseline';
 import { runSensitivityAnalysis } from '../engine/sensitivity';
 import { computeRecommendationScore } from '../engine/scoring';
 import { generateRisks } from '../engine/risks';
+import { getCountryByCode, resolveCountryFromMarketInput, formatPrimaryMarket } from '../data/markets';
+
+function migrateLegacyCompany(company: Company): Company {
+  if (company.countryCode) {
+    const info = getCountryByCode(company.countryCode);
+    if (info) {
+      return {
+        ...company,
+        country: company.country || info.name,
+        countryCode: info.code,
+        region: company.region || info.region,
+        market: formatPrimaryMarket(company.city, info.name, company.market),
+        marketResolutionStatus: 'exact',
+      };
+    }
+  }
+  const resolved = resolveCountryFromMarketInput(company.market);
+  if (resolved.status === 'exact' && resolved.country) {
+    return {
+      ...company,
+      country: resolved.country.name,
+      countryCode: resolved.country.code,
+      region: resolved.country.region,
+      city: company.city || resolved.city,
+      market: formatPrimaryMarket(company.city || resolved.city, resolved.country.name, company.market),
+      marketResolutionStatus: 'exact',
+    };
+  }
+  return {
+    ...company,
+    city: company.city || resolved.city,
+    marketResolutionStatus: resolved.status,
+  };
+}
 
 const initialState: AppState = {
   view: 'setup',
@@ -95,51 +129,73 @@ const StoreContext = createContext<StoreContextType | undefined>(undefined);
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState);
 
-  // Load from localStorage on mount and recompute deterministic outputs so engine fixes apply to saved scenarios
+  // Load from localStorage on mount: migrate legacy Company profiles and recompute deterministic outputs
   useEffect(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as Partial<AppState>;
-        if (parsed.company && parsed.inputs && Array.isArray(parsed.scenarios)) {
-          const baseline = runBaselineModel(parsed.inputs, parsed.company.industry, 'Base');
-          const results: Record<string, SimulationResult> = {};
-          const sensitivityResults: Record<string, SensitivityResult> = {};
-          const scores: Record<string, RecommendationScore> = {};
-          const risks: Record<string, Risk[]> = {};
-
-          for (const scenario of parsed.scenarios as Scenario[]) {
-            results[scenario.id] = runScenarioSimulation({
-              baseline: parsed.inputs,
-              industry: parsed.company.industry,
-              scenarioType: scenario.type,
-              caseType: scenario.caseType,
-              variableChanges: scenario.variableChanges,
-              scenarioId: scenario.id,
-            });
-          }
-
-          for (const scenario of parsed.scenarios as Scenario[]) {
-            const res = results[scenario.id];
-            const sens = runSensitivityAnalysis({
-              scenarioInputs: parsed.inputs,
-              scenarioType: scenario.type,
-              industry: parsed.company.industry,
-              scenarioId: scenario.id,
-              caseType: scenario.caseType,
-              variableChanges: scenario.variableChanges,
-            });
-            const score = computeRecommendationScore(scenario, res, baseline, results);
-            sensitivityResults[scenario.id] = sens;
-            scores[scenario.id] = score;
-            risks[scenario.id] = generateRisks(scenario.id, res, sens, score);
-          }
-
+        if (parsed.company) {
+          parsed.company = migrateLegacyCompany(parsed.company);
+        }
+        if (parsed.company && parsed.inputs) {
+          const marketContext = {
+            countryCode: parsed.company.countryCode,
+            country: parsed.company.country,
+            region: parsed.company.region,
+            currency: parsed.company.currency,
+          };
+          const baseline = runBaselineModel(parsed.inputs, parsed.company.industry, 'Base', marketContext);
           parsed.baseline = baseline;
-          parsed.results = results;
-          parsed.sensitivityResults = sensitivityResults;
-          parsed.scores = scores;
-          parsed.risks = risks;
+          parsed.validationWarnings = validateInputsAgainstBenchmarks(
+            parsed.inputs,
+            parsed.company.industry,
+            marketContext
+          );
+
+          if (Array.isArray(parsed.scenarios)) {
+            const results: Record<string, SimulationResult> = {};
+            const sensitivityResults: Record<string, SensitivityResult> = {};
+            const scores: Record<string, RecommendationScore> = {};
+            const risks: Record<string, Risk[]> = {};
+
+            for (const scenario of parsed.scenarios as Scenario[]) {
+              results[scenario.id] = runScenarioSimulation({
+                baseline: parsed.inputs,
+                industry: parsed.company.industry,
+                scenarioType: scenario.type,
+                caseType: scenario.caseType,
+                variableChanges: scenario.variableChanges,
+                scenarioId: scenario.id,
+                marketContext,
+              });
+            }
+
+            for (const scenario of parsed.scenarios as Scenario[]) {
+              const res = results[scenario.id];
+              const sens = runSensitivityAnalysis({
+                scenarioInputs: parsed.inputs,
+                scenarioType: scenario.type,
+                industry: parsed.company.industry,
+                scenarioId: scenario.id,
+                caseType: scenario.caseType,
+                variableChanges: scenario.variableChanges,
+                marketContext,
+              });
+              const score = computeRecommendationScore(scenario, res, baseline, results);
+              sensitivityResults[scenario.id] = sens;
+              scores[scenario.id] = score;
+              risks[scenario.id] = generateRisks(scenario.id, res, sens, score, {
+                currency: parsed.company.currency,
+                industry: parsed.company.industry,
+              });
+            }
+
+            parsed.results = results;
+            parsed.sensitivityResults = sensitivityResults;
+            parsed.scores = scores;
+            parsed.risks = risks;
+          }
         }
         dispatch({ type: 'LOAD_STATE', payload: parsed });
       }

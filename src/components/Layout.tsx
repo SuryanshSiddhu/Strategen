@@ -60,7 +60,11 @@ export default function Layout({ children }: { children: ReactNode }) {
             {state.company && (
               <div className="text-right hidden sm:block">
                 <div className="text-sm font-medium text-surface-800">{state.company.name}</div>
-                <div className="text-xs text-surface-500 capitalize">{state.company.industry.replace('_', ' ')} • {state.company.period}</div>
+                <div className="text-xs text-surface-500">
+                  <span className="capitalize">{state.company.industry.replace('_', ' ')}</span>
+                  {state.company.market ? ` • ${state.company.market}` : ''}
+                  {` • ${state.company.currency} • ${state.company.period}`}
+                </div>
               </div>
             )}
             <button onClick={handleReset} className="btn-ghost" title="Reset all data">

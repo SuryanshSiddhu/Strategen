@@ -18,19 +18,23 @@ import {
   AIFunctionCall,
   BusinessInputs,
   Industry,
+  Currency,
   CaseType,
   Scenario,
   VariableChange,
   ScenarioType,
 } from '../types';
-import { runScenarioSimulation } from './baseline';
+import { runScenarioSimulation, MarketContextInput } from './baseline';
 import { runSensitivityAnalysis } from './sensitivity';
 import { getCaseElasticity, getCaseDeliveryElasticity, getCaseDiminishingReturns } from '../data/benchmarks';
+import { formatMoney, formatMoneySigned, formatNumber } from '../utils/format';
 
 export interface AIContext {
   scenario: Scenario;
   baselineInputs: BusinessInputs;
   industry: Industry;
+  currency?: Currency;
+  marketContext?: MarketContextInput;
   baseline: SimulationResult;
   scenarioResult: SimulationResult;
   sensitivity: SensitivityResult | null;
@@ -61,6 +65,7 @@ export function generateAIResponse(
     caseType: context.caseType,
     variableChanges: context.scenario.variableChanges,
     scenarioId: context.scenario.id,
+    marketContext: context.marketContext,
   });
   logCall(
     {
@@ -79,6 +84,7 @@ export function generateAIResponse(
     scenarioId: context.scenario.id,
     caseType: context.caseType,
     variableChanges: context.scenario.variableChanges,
+    marketContext: context.marketContext,
   });
   if (!context.sensitivity) {
     logCall(
@@ -142,9 +148,9 @@ function composeObservation(
     : Math.abs(profitDelta) > 0 ? 100 : 0;
 
   if (Math.abs(profitDelta) < 1) {
-    return `Operating profit remains essentially unchanged at ${formatCurrency(result.operatingProfit, ctx.industry)} with a delta of ${formatCurrencySigned(profitDelta, ctx.industry)} (${profitDeltaPct.toFixed(1)}%) vs the ${ctx.caseType} baseline. The scenario does not materially shift P&L.`;
+    return `Operating profit remains essentially unchanged at ${formatCurrency(result.operatingProfit, ctx.industry, ctx.currency)} with a delta of ${formatCurrencySigned(profitDelta, ctx.industry, ctx.currency)} (${profitDeltaPct.toFixed(1)}%) vs the ${ctx.caseType} baseline. The scenario does not materially shift P&L.`;
   }
-  return `Operating profit ${direction} by ${formatCurrencySigned(profitDelta, ctx.industry)} (${profitDeltaPct.toFixed(1)}% vs ${ctx.caseType} baseline). Revenue ${revenueDelta >= 0 ? 'rose' : 'fell'} by ${formatCurrency(Math.abs(revenueDelta), ctx.industry)}; operating margin ${marginDelta >= 0 ? 'expanded' : 'compressed'} by ${Math.abs(marginDelta).toFixed(1)} percentage points.`;
+  return `Operating profit ${direction} by ${formatCurrencySigned(profitDelta, ctx.industry, ctx.currency)} (${profitDeltaPct.toFixed(1)}% vs ${ctx.caseType} baseline). Revenue ${revenueDelta >= 0 ? 'rose' : 'fell'} by ${formatCurrency(Math.abs(revenueDelta), ctx.industry, ctx.currency)}; operating margin ${marginDelta >= 0 ? 'expanded' : 'compressed'} by ${Math.abs(marginDelta).toFixed(1)} percentage points.`;
 }
 
 function composeDriver(
@@ -187,7 +193,7 @@ function composeDriver(
   // Add sensitivity drivers
   for (const v of top) {
     if (Math.abs(v.impactPercent) > 10) {
-      drivers.push(`Sensitivity analysis ranks ${v.displayName} as ${v.impact === sensitivity.variables[0]?.impact ? 'the most impactful' : 'a high-impact'} variable — a 20% swing could shift profit by ${formatCurrency(v.impact, ctx.industry)}.`);
+      drivers.push(`Sensitivity analysis ranks ${v.displayName} as ${v.impact === sensitivity.variables[0]?.impact ? 'the most impactful' : 'a high-impact'} variable — a 20% swing could shift profit by ${formatCurrency(v.impact, ctx.industry, ctx.currency)}.`);
     }
   }
 
@@ -203,10 +209,10 @@ function composeImpact(
 ): string {
   const parts: string[] = [];
 
-  parts.push(`Operating profit: ${formatCurrency(result.operatingProfit, ctx.industry)} (Δ ${formatCurrencySigned(profitDelta, ctx.industry)}, ${profitDeltaPct.toFixed(1)}%)`);
+  parts.push(`Operating profit: ${formatCurrency(result.operatingProfit, ctx.industry, ctx.currency)} (Δ ${formatCurrencySigned(profitDelta, ctx.industry, ctx.currency)}, ${profitDeltaPct.toFixed(1)}%)`);
 
   if (Math.abs(result.deltas.revenue) > 0) {
-    parts.push(`Revenue: ${formatCurrency(result.revenue, ctx.industry)} (Δ ${formatCurrencySigned(result.deltas.revenue, ctx.industry)})`);
+    parts.push(`Revenue: ${formatCurrency(result.revenue, ctx.industry, ctx.currency)} (Δ ${formatCurrencySigned(result.deltas.revenue, ctx.industry, ctx.currency)})`);
   }
 
   if (Math.abs(marginDelta) > 0.1) {
@@ -214,7 +220,7 @@ function composeImpact(
   }
 
   if (Math.abs(result.deltas.customers) > 0) {
-    parts.push(`Customer base: ${formatNumber(result.customers)} (Δ ${result.deltas.customers >= 0 ? '+' : ''}${formatNumber(result.deltas.customers)})`);
+    parts.push(`Customer base: ${formatNumber(result.customers, ctx.currency)} (Δ ${result.deltas.customers >= 0 ? '+' : ''}${formatNumber(result.deltas.customers, ctx.currency)})`);
   }
 
   if (result.breakEvenPeriod > 0 && profitDelta < 0) {
@@ -252,9 +258,9 @@ function composeRecommendation(
   const score = ctx.score;
   if (!score) {
     if (profitDelta > 0) {
-      return `The scenario improves profit by ${formatCurrency(profitDelta, ctx.industry)} (${profitDeltaPct.toFixed(1)}%). A pilot in a single market or segment is reasonable before full rollout to validate the elasticity assumption.`;
+      return `The scenario improves profit by ${formatCurrency(profitDelta, ctx.industry, ctx.currency)} (${profitDeltaPct.toFixed(1)}%). A pilot in a single market or segment is reasonable before full rollout to validate the elasticity assumption.`;
     }
-    return `The scenario reduces profit by ${formatCurrency(Math.abs(profitDelta), ctx.industry)} (${profitDeltaPct.toFixed(1)}%). Not recommended unless paired with an offsetting cost action.`;
+    return `The scenario reduces profit by ${formatCurrency(Math.abs(profitDelta), ctx.industry, ctx.currency)} (${profitDeltaPct.toFixed(1)}%). Not recommended unless paired with an offsetting cost action.`;
   }
 
   if (score.verdict === 'Strong Buy') {
@@ -274,26 +280,12 @@ function composeRecommendation(
 
 // ─── Utilities ───────────────────────────────────────────────────────────────
 
-function formatCurrency(value: number, industry: Industry): string {
-  if (Math.abs(value) > 10000000) {
-    return `${industry === 'saas' ? '$' : '₹'}${(value / 10000000).toFixed(2)}Cr`;
-  }
-  if (Math.abs(value) > 100000) {
-    return `${industry === 'saas' ? '$' : '₹'}${(value / 100000).toFixed(2)}L`;
-  }
-  return `${industry === 'saas' ? '$' : '₹'}${value.toFixed(0)}`;
+function formatCurrency(value: number, industry: Industry, currency?: Currency): string {
+  return formatMoney(value, industry, true, currency);
 }
 
-function formatCurrencySigned(value: number, industry: Industry): string {
-  const sign = value >= 0 ? '+' : '−';
-  return `${sign}${formatCurrency(Math.abs(value), industry)}`;
-}
-
-function formatNumber(value: number): string {
-  if (Math.abs(value) > 10000000) return `${(value / 10000000).toFixed(2)}Cr`;
-  if (Math.abs(value) > 100000) return `${(value / 100000).toFixed(2)}L`;
-  if (Math.abs(value) > 1000) return `${(value / 1000).toFixed(1)}K`;
-  return value.toFixed(0);
+function formatCurrencySigned(value: number, industry: Industry, currency?: Currency): string {
+  return formatMoneySigned(value, industry, currency);
 }
 
 function getDeliveryElasticity(industry: Industry, caseType: CaseType): number {

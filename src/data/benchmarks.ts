@@ -1,11 +1,14 @@
-import { BenchmarkEntry, Industry } from '../types';
+import type { BenchmarkEntry, BenchmarkResolutionContext, Currency, Industry, ResolvedBenchmarkRecord } from '../types/index.js';
+import { resolveAllBenchmarks, resolveBenchmark } from '../engine/benchmarkResolver.js';
 
 // ─── Sourced Benchmark Library ─────────────────────────────────────────────────
 // Benchmarks compiled from public industry reports and academic sources.
-// See inline source citations. Confidence levels reflect source quality and
-// sample size. Multi-tier bootstrapping is a future post-launch extension.
+// All existing records are honestly tagged with `scope: 'industry'` and their
+// actual `geographicCoverage` so non-US markets never mislabel US-skewed studies
+// as local country-specific benchmarks. Regional/country overrides can be added
+// to `REGIONAL_BENCHMARKS` when backed by verified published sources.
 
-export const BENCHMARKS: BenchmarkEntry[] = [
+const RAW_BENCHMARKS: BenchmarkEntry[] = [
   // ─── Food Delivery ───────────────────────────────────────────────────────
   {
     id: 'fd-price-elasticity',
@@ -310,10 +313,83 @@ export const BENCHMARKS: BenchmarkEntry[] = [
   },
 ];
 
+// Extension registry for verified country- or region-specific overrides.
+// Keep empty unless backed by a published, verifiable regional source — NEVER
+// fabricate country-specific numeric values.
+export const REGIONAL_BENCHMARKS: BenchmarkEntry[] = [];
+
+function enrichBenchmarkMetadata(entry: BenchmarkEntry): BenchmarkEntry {
+  const isMonetaryUsd = entry.unit.toUpperCase() === 'USD';
+  const sourceLower = entry.source.toLowerCase();
+  const mentionsUs =
+    sourceLower.includes('us ') ||
+    sourceLower.includes('doordash') ||
+    sourceLower.includes('uber eats') ||
+    sourceLower.includes('bloomberg second measure') ||
+    sourceLower.includes('pacific crest') ||
+    sourceLower.includes('openview') ||
+    sourceLower.includes('bessemer');
+
+  const observationPeriod =
+    entry.observationPeriod ||
+    (sourceLower.includes('2021-2023')
+      ? '2021–2023'
+      : sourceLower.includes('2023')
+      ? '2023'
+      : entry.lastUpdated);
+
+  const geographicCoverage =
+    entry.geographicCoverage ||
+    (mentionsUs
+      ? 'Industry-wide fallback (underlying studies are primarily U.S.-focused)'
+      : 'Global / industry-wide benchmark (not country-specific)');
+
+  return {
+    ...entry,
+    scope: entry.scope ?? 'industry',
+    countryCode: entry.countryCode ?? null,
+    country: entry.country ?? null,
+    region: entry.region ?? null,
+    observationPeriod,
+    currency: entry.currency !== undefined ? entry.currency : isMonetaryUsd ? 'USD' : null,
+    provenance: entry.provenance ?? 'BenchmarkDerived',
+    confidence: entry.confidence ?? (entry.source.includes('internal') ? 'Medium' : 'Medium'),
+    geographicCoverage,
+  };
+}
+
+export const BENCHMARKS: BenchmarkEntry[] = [
+  ...RAW_BENCHMARKS.map(enrichBenchmarkMetadata),
+  ...REGIONAL_BENCHMARKS.map(enrichBenchmarkMetadata),
+];
+
 // ─── Lookup Helpers ───────────────────────────────────────────────────────────
 
 export function getBenchmarksForIndustry(industry: Industry): BenchmarkEntry[] {
   return BENCHMARKS.filter(b => b.industry === industry);
+}
+
+export function resolveBenchmarkForMarket(opts: {
+  industry: Industry;
+  metric: string;
+  countryCode?: string | null;
+  country?: string | null;
+  region?: string | null;
+  companyCurrency?: Currency;
+  registry?: BenchmarkEntry[];
+}): ResolvedBenchmarkRecord | undefined {
+  return resolveBenchmark(opts.metric, opts, BENCHMARKS);
+}
+
+export function getBenchmarkResolutionContext(opts: {
+  industry: Industry;
+  countryCode?: string | null;
+  country?: string | null;
+  region?: string | null;
+  companyCurrency?: Currency;
+  registry?: BenchmarkEntry[];
+}): BenchmarkResolutionContext {
+  return resolveAllBenchmarks(opts, BENCHMARKS);
 }
 
 export function getBenchmark(industry: Industry, metric: string): BenchmarkEntry | undefined {

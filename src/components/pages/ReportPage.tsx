@@ -2,6 +2,8 @@ import { useRef, useState } from 'react';
 import { useStore, useAutoNav } from '../../state/Store';
 import { formatMoney, formatPercent, formatNumber, getVerdictClasses } from '../../utils/format';
 import { api, buildGeminiPayload, GeminiAnalysisOutput } from '../../services/api';
+import { getBenchmarkResolutionContext } from '../../data/benchmarks';
+import { isUnitedStatesCountry } from '../../data/markets';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
 import { Download, AlertTriangle, Sparkles, Loader2, AlertCircle } from 'lucide-react';
@@ -35,6 +37,58 @@ export default function ReportPage() {
       const selectedScenario = state.selectedScenarioId
         ? state.scenarios.find(s => s.id === state.selectedScenarioId)
         : state.scenarios[0];
+      const benchmarkContext = getBenchmarkResolutionContext({
+        industry: state.company.industry,
+        countryCode: state.company.countryCode,
+        country: state.company.country,
+        region: state.company.region,
+        companyCurrency: state.company.currency,
+      });
+
+      let macroIndicators:
+        | Array<{ label: string; value: string | number; unit: string; date: string; source: string; geography?: string }>
+        | undefined;
+      let macroNote: string | undefined;
+
+      if (state.company.countryCode) {
+        try {
+          const wbProfile = await api.worldBankCountryProfile(state.company.countryCode, 2018);
+          macroIndicators = wbProfile.indicators
+            .filter((i) => i.latest !== null)
+            .map((i) => ({
+              label: i.meta.label,
+              value: i.latest!.value,
+              unit: i.meta.unit,
+              date: i.latest!.year,
+              source: i.source,
+              geography: i.geography,
+            }));
+          macroNote = wbProfile.distinctionNote;
+        } catch {
+          // Graceful degradation
+        }
+      }
+
+      if (isUnitedStatesCountry(state.company.countryCode)) {
+        try {
+          const fred = await api.fredIndicators('USA');
+          const fredItems = fred.indicators
+            .filter((i) => i.latest !== null)
+            .slice(0, 4)
+            .map((i) => ({
+              label: i.meta.label,
+              value: i.latest!.value,
+              unit: i.meta.unit,
+              date: i.latest!.date,
+              source: i.meta.source,
+              geography: 'United States',
+            }));
+          macroIndicators = [...(macroIndicators || []), ...fredItems];
+        } catch {
+          // Graceful degradation
+        }
+      }
+
       const payload = buildGeminiPayload({
         company: state.company,
         baseline: state.baseline,
@@ -46,6 +100,9 @@ export default function ReportPage() {
         scenarios: state.scenarios,
         allResults: state.results,
         allScores: state.scores,
+        benchmarkContext,
+        macroIndicators,
+        macroNote,
       });
       const res = await api.geminiAnalysis('business-report', payload);
       setAiReport(res);
@@ -104,7 +161,11 @@ export default function ReportPage() {
         <div className="border-b-2 border-blue-600 pb-4 mb-6">
           <div className="text-[10px] uppercase tracking-widest text-blue-600 font-semibold mb-1">Strategen Report</div>
           <h1 className="text-2xl font-bold text-surface-900">{company.name}</h1>
-          <div className="text-sm text-surface-500 capitalize">{company.industry.replace('_', ' ')} • {company.period}</div>
+          <div className="text-sm text-surface-500">
+            <span className="capitalize">{company.industry.replace('_', ' ')}</span>
+            {company.market ? ` • ${company.market}` : ''}
+            {` • ${company.currency} • ${company.period}`}
+          </div>
           <div className="text-xs text-surface-400 mt-1">Generated {new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</div>
         </div>
 
@@ -123,8 +184,8 @@ export default function ReportPage() {
           <h2 className="text-sm font-bold text-surface-900 border-b border-surface-200 pb-1 mb-3 uppercase tracking-wide">Business Baseline</h2>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {[
-              { label: 'Revenue', value: formatMoney(baseline.revenue, company.industry) },
-              { label: 'Operating Profit', value: formatMoney(baseline.operatingProfit, company.industry) },
+              { label: 'Revenue', value: formatMoney(baseline.revenue, company.industry, true, company.currency) },
+              { label: 'Operating Profit', value: formatMoney(baseline.operatingProfit, company.industry, true, company.currency) },
               { label: 'Gross Margin', value: formatPercent(baseline.grossMargin) },
               { label: 'Operating Margin', value: formatPercent(baseline.operatingMargin) },
             ].map(item => (
@@ -159,8 +220,8 @@ export default function ReportPage() {
                   </div>
                   <div className="grid grid-cols-3 gap-2 mb-3">
                     {[
-                      { label: 'Revenue Δ', value: formatMoney(result.deltas.revenue, company.industry), pos: result.deltas.revenue >= 0 },
-                      { label: 'Profit Δ', value: formatMoney(result.deltas.profit, company.industry), pos: result.deltas.profit >= 0 },
+                      { label: 'Revenue Δ', value: formatMoney(result.deltas.revenue, company.industry, true, company.currency), pos: result.deltas.revenue >= 0 },
+                      { label: 'Profit Δ', value: formatMoney(result.deltas.profit, company.industry, true, company.currency), pos: result.deltas.profit >= 0 },
                       { label: 'Margin Δ', value: formatPercent(result.deltas.margin), pos: result.deltas.margin >= 0 },
                     ].map(item => (
                       <div key={item.label} className="text-center bg-surface-50 rounded p-2">
@@ -210,7 +271,7 @@ export default function ReportPage() {
               </div>
             )}
             <div className="mt-3 text-[10px] text-surface-400">
-              Generated by {aiReport.audit.model} • Grounded strictly in deterministic engine outputs • {new Date(aiReport.audit.generatedAt).toLocaleString()}
+              Generated by {aiReport.audit.model} • Market: {company.market} ({company.currency}) • Grounded strictly in deterministic engine outputs • {new Date(aiReport.audit.generatedAt).toLocaleString()}
             </div>
           </div>
         )}

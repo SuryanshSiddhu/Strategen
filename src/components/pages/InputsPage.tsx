@@ -70,14 +70,17 @@ export default function InputsPage() {
 
   const handleSubmit = () => {
     dispatch({ type: 'SET_INPUTS', payload: inputs });
-    // Validate against benchmarks
+    // Validate against regional/fallback benchmarks
     if (state.company) {
-      const warnings = validateInputsAgainstBenchmarks(inputs, state.company.industry);
+      const marketContext = {
+        countryCode: state.company.countryCode,
+        country: state.company.country,
+        region: state.company.region,
+        currency: state.company.currency,
+      };
+      const warnings = validateInputsAgainstBenchmarks(inputs, state.company.industry, marketContext);
       dispatch({ type: 'SET_VALIDATION_WARNINGS', payload: warnings });
-    }
-    // Run baseline
-    if (state.company) {
-      const baseline = runBaselineModel(inputs, state.company.industry, 'Base');
+      const baseline = runBaselineModel(inputs, state.company.industry, 'Base', marketContext);
       dispatch({ type: 'SET_BASELINE', payload: baseline });
     }
     nav('baseline');
@@ -124,7 +127,16 @@ export default function InputsPage() {
                       Benchmark range: {v.benchmark.low}–{v.benchmark.high} {v.benchmark.unit}
                       {!v.isInRange && ` — your value is ${v.deviation > 0 ? 'above' : 'below'} the range by ${Math.abs(v.deviation).toFixed(0)}%`}
                     </div>
-                    <div className="mt-0.5 text-[10px] opacity-75">Source: {v.benchmark.source}</div>
+                    <div className="mt-0.5 text-[10px] opacity-75">
+                      Source: {v.benchmark.source}
+                      {v.matchedScope && (
+                        <> • Scope: <strong className="capitalize">{v.matchedScope}</strong>{v.fallbackUsed ? ' (fallback)' : ''}</>
+                      )}
+                      {v.benchmark.observationPeriod && <> • Period: {v.benchmark.observationPeriod}</>}
+                    </div>
+                    {v.fallbackReason && (
+                      <div className="mt-0.5 text-[10px] opacity-80 italic">{v.fallbackReason}</div>
+                    )}
                   </div>
                 </div>
               ))}

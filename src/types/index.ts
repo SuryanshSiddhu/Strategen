@@ -28,9 +28,14 @@ export interface Company {
   id: string;
   name: string;
   industry: Industry;
-  market: string;
+  market: string;          // Formatted display label e.g. "Mumbai, India"
+  country?: string;        // Canonical country name e.g. "India"
+  countryCode?: string;    // ISO-3 World Bank code e.g. "IND"
+  region?: string;         // Documented macro region e.g. "South Asia"
+  city?: string;           // City or sub-region e.g. "Mumbai"
   currency: Currency;
   period: string;
+  marketResolutionStatus?: 'exact' | 'ambiguous' | 'unknown';
 }
 
 export interface BusinessInputs {
@@ -82,6 +87,8 @@ export interface TaggedValue<T = number> {
 
 // ─── Benchmark Library ────────────────────────────────────────────────────────
 
+export type BenchmarkScope = 'country' | 'region' | 'industry';
+
 export interface BenchmarkEntry {
   id: string;
   industry: Industry;
@@ -94,6 +101,41 @@ export interface BenchmarkEntry {
   unit: string;
   source: string;
   lastUpdated: string;
+  // Regional & provenance metadata
+  scope?: BenchmarkScope;           // Defaults to 'industry' for legacy records
+  countryCode?: string | null;      // ISO-3 code when scope === 'country'
+  country?: string | null;          // Country name when scope === 'country'
+  region?: string | null;           // Documented macro region when scope === 'region'
+  observationPeriod?: string;       // e.g. '2021-2023' or '2023'
+  currency?: Currency | null;       // Reference currency if monetary, null if dimensionless/ratio
+  provenance?: Provenance;          // Defaults to 'BenchmarkDerived'
+  confidence?: Confidence;          // Reliability rating based on source coverage
+  geographicCoverage?: string;      // Honest note describing where underlying studies come from
+}
+
+export interface ResolvedBenchmarkRecord {
+  metric: string;
+  benchmark: BenchmarkEntry;
+  requestedCountryCode: string | null;
+  requestedCountry: string | null;
+  requestedRegion: string | null;
+  matchedScope: BenchmarkScope;
+  fallbackUsed: boolean;
+  fallbackReason: string | null;
+}
+
+export interface BenchmarkResolutionContext {
+  industry: Industry;
+  countryCode: string | null;
+  country: string | null;
+  region: string | null;
+  companyCurrency: Currency;
+  records: Record<string, ResolvedBenchmarkRecord>;
+  countrySpecificCount: number;
+  regionSpecificCount: number;
+  industryFallbackCount: number;
+  anyFallbackUsed: boolean;
+  summaryNote: string;
 }
 
 export interface BenchmarkValidation {
@@ -103,6 +145,9 @@ export interface BenchmarkValidation {
   isInRange: boolean;
   deviation: number; // % deviation from mid
   severity: 'ok' | 'warning' | 'critical';
+  matchedScope?: BenchmarkScope;
+  fallbackUsed?: boolean;
+  fallbackReason?: string | null;
 }
 
 // ─── Scenario Engine ─────────────────────────────────────────────────────────
@@ -154,6 +199,26 @@ export interface SimulationResult {
   };
   // Break-even
   breakEvenPeriod: number;
+  // Benchmark & currency provenance recorded at calculation time
+  currency?: Currency;
+  benchmarkContext?: {
+    countryCode: string | null;
+    country: string | null;
+    region: string | null;
+    countrySpecificCount: number;
+    regionSpecificCount: number;
+    industryFallbackCount: number;
+    anyFallbackUsed: boolean;
+    usedBenchmarks: Array<{
+      metric: string;
+      benchmarkId: string;
+      matchedScope: BenchmarkScope;
+      fallbackUsed: boolean;
+      source: string;
+      observationPeriod: string;
+      geographicCoverage?: string;
+    }>;
+  };
 }
 
 // ─── Sensitivity Analysis ─────────────────────────────────────────────────────

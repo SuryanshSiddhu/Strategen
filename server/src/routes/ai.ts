@@ -9,9 +9,42 @@ const analysisSchema = z.object({
     name: z.string().min(1).max(120),
     industry: z.string().min(1).max(40),
     market: z.string().max(120).default('Domestic'),
+    country: z.string().max(80).optional(),
+    countryCode: z.string().max(8).optional(),
+    region: z.string().max(80).optional(),
+    city: z.string().max(80).optional(),
     currency: z.string().min(1).max(10),
     period: z.string().max(60),
   }),
+  benchmarks: z
+    .object({
+      summaryNote: z.string().max(400).optional(),
+      countrySpecificCount: z.number().int().min(0),
+      regionSpecificCount: z.number().int().min(0),
+      industryFallbackCount: z.number().int().min(0),
+      anyFallbackUsed: z.boolean(),
+      records: z
+        .array(
+          z.object({
+            metric: z.string().max(80),
+            displayName: z.string().max(120),
+            low: z.number().finite(),
+            mid: z.number().finite(),
+            high: z.number().finite(),
+            unit: z.string().max(40),
+            matchedScope: z.string().max(24),
+            fallbackUsed: z.boolean(),
+            fallbackReason: z.string().max(300).nullable().optional(),
+            source: z.string().max(240),
+            observationPeriod: z.string().max(40),
+            currency: z.string().max(10).nullable().optional(),
+            confidence: z.string().max(20).optional(),
+            geographicCoverage: z.string().max(200).optional(),
+          })
+        )
+        .max(20),
+    })
+    .optional(),
   baseline: z.object({
     revenue: z.number().finite(),
     orders: z.number().finite(),
@@ -119,7 +152,9 @@ const analysisSchema = z.object({
     .optional(),
   macroContext: z
     .object({
-      note: z.string().max(300).optional(),
+      primaryCountry: z.string().max(80).optional(),
+      geography: z.string().max(120).optional(),
+      note: z.string().max(400).optional(),
       indicators: z
         .array(
           z.object({
@@ -127,7 +162,22 @@ const analysisSchema = z.object({
             value: z.union([z.number().finite(), z.string().max(60)]),
             unit: z.string().max(40),
             date: z.string().max(30),
-            source: z.string().max(120),
+            source: z.string().max(160),
+            geography: z.string().max(80).optional(),
+          })
+        )
+        .max(12)
+        .optional(),
+      globalComparisonNote: z.string().max(400).optional(),
+      globalComparisonIndicators: z
+        .array(
+          z.object({
+            label: z.string().max(120),
+            value: z.union([z.number().finite(), z.string().max(60)]),
+            unit: z.string().max(40),
+            date: z.string().max(30),
+            source: z.string().max(160),
+            geography: z.string().max(80).optional(),
           })
         )
         .max(12)
